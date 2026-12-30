@@ -65,6 +65,16 @@ Count up, roll like an odometer, or fill in 8 hearts, one per week. A giant numb
 - Any real class clip is welcome. Words added to it follow the brand and never cover a face.
 - Slides may push, hard cut, or stack up from the bottom.
 
+## People talking
+
+**Any video with a person talking ends on the logo outro. No exceptions.** The outro is "Line by line": the logo arrives one line at a time on ink, white words and coral heart, with rising notes, 2.4 seconds. Theo picked it on December 30, 2026.
+
+- New clips of someone talking: use the `talk` video. It keeps their voice, plays the clips at full length and adds the outro by itself.
+- A video that's already finished: `add_outro('in.mp4', 'out.mp4')`. If it ends on an old logo, pass `old_end`, the second where that logo starts, so it's replaced.
+- Never build another logo ending for a talking video, and never change the outro's colors, speed or sound.
+- Music under the voice stops within 0.35 seconds of the outro starting, because the notes clash with it.
+- No logo earlier in the video.
+
 ## Logo, button and extras
 
 - A video may end on the logo alone. Then no earlier frame has the logo.
@@ -96,8 +106,9 @@ Every video comes with a cover for the Instagram grid, saved next to it as `<nam
 | `button` | A call to action | `headline`, `accent`, `sub`, `button`, `bg` |
 | `slides` | Lists, reviews, questions, photo cuts | `slides`: 2 to 6 `make()` specs of one size, `change` (push, stack, cut), `end_logo` |
 | `photo` | A class photo that zooms slowly | `photo`, `faces`, `headline`, `accent`, `layout` (photo, photo_top, square, story) |
-| `clips` | Phone clips from class | `clips`: 1 to 6 files, `seconds` each, `headline`, `accent`, `bg` |
+| `talk` | Anyone talking: Mrs. Q, a student, a testimonial | `clips`: 1 to 6 files, played whole with their sound. `headline`, `accent` and `bg` are optional. Leave the headline out for upright clips, so they fill the frame. For the cover, `cover_headline`, `cover_at` and `faces` for that moment |
+| `clips` | Phone clips from class, nobody talking | `clips`: 1 to 6 files, `seconds` each, `headline`, `accent`, `bg`, `talking=False` if they have sound |
 | `logo` | An opener or closer | `bg`, `style` (beat, build) |
 | `ready` | Theo's finished loops, no words needed | `name` (logo-heart, elite-rows, heart-wave, stethoscope, earring) |
 
-`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the cover `cover_headline`, `cover_accent`, `cover_bg` and `cover_figure`. `clips` also takes `cover_at` (seconds). `cover(spec, 'name.png')` makes a cover alone, and `check_covers([...])` checks finished ones.
+`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the cover `cover_headline`, `cover_accent`, `cover_bg` and `cover_figure`. `clips` and `talk` also take `cover_at` (seconds). `cover(spec, 'name.png')` makes a cover alone, and `check_covers([...])` checks finished ones.

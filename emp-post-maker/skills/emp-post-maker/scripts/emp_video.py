@@ -781,6 +781,10 @@ def _clips(s, notes):
         raise BrandRuleError('Pass clips=[...], 1 to 6 video files.')
     if not ff:
         raise BrandRuleError('This computer cannot read video files.')
+    if s.get('talking') is None and any(_probe(p)['sound'] for p in P):
+        raise BrandRuleError('These clips have sound. If someone is talking, use the talk video: it keeps their voice and ends on the logo. If nobody is, pass talking=False.')
+    if s.get('talking'):
+        raise BrandRuleError('Someone is talking, so use the talk video. It keeps their voice and ends on the logo.')
     sec = float(s.get('seconds') or 2)
     if not .8 <= sec <= 15 or sec * len(P) > 60:
         raise BrandRuleError('Each clip runs 0.8 to 15 seconds, and 60 seconds in all.')
@@ -872,6 +876,107 @@ def _ad(s, notes):
     return _join(sc, 'heart', W, H, [])
 
 
+# ---------- people talking: their voice stays, and the logo outro always closes ----------
+OUTRO = os.path.join(ep.HERE, 'ready', 'logo-outro.mp4')  # "Line by line" with the rising notes, picked by Theo. 1080 x 1920, 2.4 s
+OUTRO_LEN = 2.4
+TO709 = 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p'
+H264 = ['-c:v', 'libx264', '-preset', 'medium', '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709',
+        '-color_trc', 'bt709', '-c:a', 'aac', '-b:a', '256k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart']
+
+
+def _run(cmd):
+    r = subprocess.run([_ffmpeg(), '-hide_banner', '-nostdin', '-y'] + cmd, capture_output=True, text=True, errors='replace')
+    if r.returncode:
+        raise RuntimeError('The video could not be written: ' + r.stderr[-400:])
+    return r.stderr
+
+
+def _probe(path):
+    """Size as shown, frames a second, seconds of picture, when the picture starts, and whether there is sound."""
+    if not _ffmpeg():
+        raise BrandRuleError('This computer cannot read video files.')
+    if not os.path.exists(str(path)):
+        raise BrandRuleError(f'"{path}" was not found.')
+    try:
+        log = _run(['-i', str(path), '-map', '0:v:0', '-vf', 'showinfo', '-f', 'null', '-'])
+    except RuntimeError:
+        raise BrandRuleError(f'"{os.path.basename(path)}" could not be read as a video.')
+    t = [float(x) for x in re.findall(r'pts_time:\s*(-?[\d.]+)', log)]; size = re.findall(r' s:(\d+)x(\d+) ', log)
+    if len(t) < 2 or not size:
+        raise BrandRuleError(f'"{os.path.basename(path)}" has no moving picture.')
+    m = re.search(r'Video:.*?([\d.]+) fps', log); fps = float(m.group(1)) if m else 30
+    fps = 60 if fps > 45 else 25 if abs(fps - 25) < .3 else 24 if fps < 24.5 else 30
+    return dict(w=int(size[-1][0]), h=int(size[-1][1]), fps=fps, start=t[0], length=t[-1] - t[0] + (t[-1] - t[0]) / (len(t) - 1), sound=bool(re.search(r'Stream #0.*Audio:', log.split('Output #0')[0])))
+
+
+def add_outro(video, out, old_end=None):
+    """Puts the logo outro on a finished video of any shape. old_end: the second its old logo ending starts, which is cut off.
+    Without it, the outro follows the last frame. Returns (path, notes)."""
+    if os.path.abspath(video) == os.path.abspath(out):
+        raise BrandRuleError('Save the new video under another name, so the original stays safe.')
+    q = _probe(video); W, H, fps = q['w'] // 2 * 2, q['h'] // 2 * 2, q['fps']
+    if old_end is not None and not 1 <= float(old_end) <= q['length']:
+        raise BrandRuleError(f'old_end is the second the old logo starts, between 1 and {q["length"]:.1f}.')
+    n = int(round((float(old_end) if old_end is not None else q['length']) * fps)); cut = n / fps; end = cut + OUTRO_LEN
+    z = min(W / 1080, H / 1000); w, h = round(1080 * z / 2) * 2, round(1920 * z / 2) * 2; ink = '0x' + ep.C['ink'].lstrip('#')
+    logo = f'scale={w}:{h}:flags=lanczos:in_color_matrix=bt709,format=gbrp,crop={min(w, W)}:{min(h, H)},pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color={ink},{TO709}'
+    # what plays under the old ending fades out fast, because the notes clash with music. A voice is never faded before the cut
+    voice = (f'[0:a]asetpts=PTS-{q["start"]}/TB,aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,'
+             f'atrim=end={cut + .35:.4f},afade=t=out:st={cut:.4f}:d=0.35,apad=whole_dur={end:.4f}[m]') if q['sound'] else \
+        f'anullsrc=r=48000:cl=stereo,atrim=end={end:.4f}[m]'
+    _run(['-i', video, '-i', OUTRO, '-filter_complex',
+          f'[0:v]setpts=PTS-STARTPTS,fps={fps},scale={W}:{H}:out_color_matrix=bt709:out_range=tv,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={n},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[a];'
+          f'[1:v]fps={fps},{logo},format=yuv420p,setsar=1[b];[a][b]concat=n=2:v=1[v];{voice};'
+          f'[1:a]aresample=48000,volume=-2dB,adelay={round(cut * 1000)}:all=1,apad=whole_dur={end:.4f}[n];'
+          f'[m][n]amix=2:normalize=0:duration=first,alimiter=limit=.87:level=0,atrim=end={end:.4f}[s]',
+          '-map', '[v]', '-map', '[s]', '-r', str(fps), '-crf', '16'] + H264 + [out])
+    return out, [f'Ends on the logo outro. {end:.1f} seconds, {W} x {H}.']
+
+
+def _talk(s, out, notes):
+    """Real clips of someone talking, at full length with their own sound, then the logo outro. Always."""
+    P = s.get('clips') or []; P = [P] if isinstance(P, str) else list(P); f, (W, H) = _size(s, 'story'); bg = s.get('bg', 'ink'); tc, acc, hc, *_ = _set(bg)
+    if not P or len(P) > 6:
+        raise BrandRuleError('Pass clips=[...], 1 to 6 video files of someone talking.')
+    if s.get('outro') is False or s.get('logo') == 'none':
+        raise BrandRuleError('Every video with someone talking ends on the logo.')
+    if s.get('music'):
+        raise BrandRuleError('No music under a voice here. She can add a quiet song in Instagram.')
+    if s.get('sub') or s.get('button'):
+        raise BrandRuleError('A talk video has a headline and the person, nothing else. Put the rest in the caption.')
+    Q = [_probe(p) for p in P]
+    if not any(q['sound'] for q in Q):
+        raise BrandRuleError('These clips have no sound, so nobody can be heard. Use the clips video.')
+    L = _static(dict(s, logo='none'), f, W, H, bg, 'talk'); top = H
+    if s.get('headline'):
+        bot = _foot(L, dict(s, logo='none'), f, H); st = L.fit(s['headline'], 'GoogleSansFlex-680', 96, 1.02, W - 144, H * .22, accents=L.accents())
+        y = bot - ep.measure(s['headline'], st, W - 144, L.accents()); L.text(s['headline'], st, 72, y, W - 144, tc, L.accents(), acc, hc=hc)
+        L.post.alpha_composite(L.txt); top = int((y - 56) // 2 * 2)
+    stem = os.path.splitext(out)[0]; back, body = stem + '-back.png', stem + '-body.mp4'; L.post.convert('RGB').save(back)
+    cmd, g = ['-loop', '1', '-framerate', '30', '-i', back], []
+    for k, (p, q) in enumerate(zip(P, Q), 1):
+        cmd += ['-i', p]; d = round(q['length'] * 30) / 30
+        fit = f'scale={W}:{top}:force_original_aspect_ratio=increase,crop={W}:{top}' if s.get('crop') else f'scale={W}:{top}:force_original_aspect_ratio=decrease:force_divisible_by=2'
+        g.append(f'[0:v]trim=end={d:.4f},setpts=PTS-STARTPTS,{TO709}[p{k}];[{k}:v]setpts=PTS-STARTPTS,fps=30,{fit},scale=out_color_matrix=bt709:out_range=tv,tpad=stop_mode=clone:stop_duration=1[c{k}];'
+                 f'[p{k}][c{k}]overlay=(W-w)/2:({top}-h)/2:shortest=0,trim=end={d:.4f},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[v{k}]')
+        g.append((f'[{k}:a:0]asetpts=PTS-{q["start"]}/TB,aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,' if q['sound'] else 'anullsrc=r=48000:cl=stereo,')
+                 + f'apad=whole_dur={d:.4f},atrim=end={d:.4f}[a{k}]')
+    if len(P) > 1:
+        g[0] = f'[0:v]split={len(P)}' + ''.join(f'[z{k}]' for k in range(1, len(P) + 1)) + ';' + g[0]
+        for k in range(1, len(P) + 1):
+            g[2 * k - 2] = g[2 * k - 2].replace('[0:v]trim', f'[z{k}]trim')
+    g.append(''.join(f'[v{k}][a{k}]' for k in range(1, len(P) + 1)) + f'concat=n={len(P)}:v=1:a=1[v][a]')
+    try:
+        _run(cmd + ['-filter_complex', ';'.join(g), '-map', '[v]', '-map', '[a]', '-r', '30', '-crf', '12'] + H264 + [body]); r = add_outro(body, out)
+    finally:
+        for x in (back, body):
+            if os.path.exists(x):
+                os.remove(x)
+    if not s.get('crop'):
+        notes.append('The clips are shown whole. Pass crop=True to fill the space only after checking that no face is cut.')
+    return out, notes + r[1]
+
+
 VIDEOS = {'ad': _ad, 'figures': _figures, 'words': _words, 'heartbeat': _heartbeat, 'hearts': _hearts, 'count': _count, 'button': _button,
           'slides': _slides, 'photo': _photo, 'clips': _clips, 'logo': _logo_video}
 
@@ -932,7 +1037,7 @@ def cover(spec, out='cover.png'):
         a = np.asarray(Image.open(os.path.join(ep.HERE, 'ready', _pick(s, 'name', tuple(READY), 'ready-made loop') + '-cover.png')).convert('RGB'))
         Image.fromarray(a).save(out); return out, ['The cover has no words, like the loop.']
     bg = s.get('cover_bg') or s.get('bg') or (s.get('bgs') or [None])[0] or \
-        {'figures': 'coral', 'ad': 'coral', 'post': 'coral', 'hearts': {'spin': 'navy', 'weeks': 'navy', 'hands': 'cream'}.get(s.get('style'), 'coral')}.get(kind, 'navy')
+        {'figures': 'coral', 'ad': 'coral', 'post': 'coral', 'talk': 'ink', 'hearts': {'spin': 'navy', 'weeks': 'navy', 'hands': 'cream'}.get(s.get('style'), 'coral')}.get(kind, 'navy')
     bg = bg if isinstance(bg, str) else bg[0]
     bg = 'navy' if bg == 'photo' else bg; tc, ac, hc, fc, gc, _ = _set(bg)
     if kind == 'logo':
@@ -954,13 +1059,22 @@ def cover(spec, out='cover.png'):
             pass
         if not done:
             notes.append('The photo has no crop that keeps every face whole on the cover, so the cover uses the brand heart.')
-    elif kind == 'clips' and not fig:
+    elif kind in ('clips', 'talk') and not fig:
         r = subprocess.run([_ffmpeg(), '-v', 'error', '-ss', str(s.get('cover_at') or 0), '-i', s['clips'] if isinstance(s['clips'], str) else s['clips'][0], '-frames:v', '1',
-                            '-vf', f'scale={W}:{ph}:force_original_aspect_ratio=decrease', '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
+                            '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
         if r.stdout:
             import io
-            im = Image.open(io.BytesIO(r.stdout)).convert('RGBA'); L.post.alpha_composite(im, ((W - im.width) // 2, top + (ph - im.height) // 2)); done = True
-            notes.append('The cover uses the first clip. Pass cover_at=seconds for a better moment.')
+            im = Image.open(io.BytesIO(r.stdout)).convert('RGB')
+            try:  # boxes for that moment: the person fills the cover, with every face whole
+                big = ep.place_photo(io.BytesIO(r.stdout), W, ph, s['faces'])[0] if s.get('faces') else None
+            except BrandRuleError:
+                big = None
+            if big:
+                im = big
+            else:
+                z = min(W / im.width, ph / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
+                notes.append('The cover shows the whole first clip, small. Pass cover_at=seconds for a good moment and faces=[...] for that frame, and the person fills it.')
+            L.post.alpha_composite(im.convert('RGBA'), ((W - im.width) // 2, top + (ph - im.height) // 2)); done = True
     if fig:
         m = _mask(fig); how = FIGURES[fig]
         if how == 'whole':
@@ -1049,10 +1163,18 @@ def make_video(spec, out='loop.mp4'):
         name = _pick(spec, 'name', tuple(READY), 'ready-made loop'); out = os.path.splitext(out)[0] + '.mp4'
         shutil.copyfile(os.path.join(ep.HERE, 'ready', name + '.mp4'), out); c, _ = cover(spec, os.path.splitext(out)[0] + '-cover.png')
         return out, [f'{READY[name]}. 1080 x 1350, silent.', f'Grid cover: {c}']
-    if kind not in VIDEOS:
-        raise BrandRuleError(f'Unknown video "{kind}". Use one of: {", ".join(VIDEOS)}, ready.')
+    if kind not in VIDEOS and kind != 'talk':
+        raise BrandRuleError(f'Unknown video "{kind}". Use one of: {", ".join(VIDEOS)}, talk, ready.')
     notes = []; s = _clean(ep.friendly(spec), notes); _two(s, kind)
     c, cn = cover(s, os.path.splitext(out)[0] + '-cover.png')  # first, so words that break the cover size stop everything
+    if kind == 'talk':
+        out = os.path.splitext(out)[0] + '.mp4'; _, tn = _talk(s, out, notes); q = _probe(out); sheet = None
+        for k in range(6):  # five moments, then the logo it ends on
+            at = q['length'] - .3 if k == 5 else (q['length'] - OUTRO_LEN) * (k + .5) / 5; _run(['-ss', f'{at:.3f}', '-i', out, '-frames:v', '1', out[:-4] + '-f.png'])
+            im = Image.open(out[:-4] + '-f.png').convert('RGB'); im = im.resize((300, round(300 * im.height / im.width)), Image.LANCZOS)
+            sheet = sheet or Image.new('RGB', (1800, im.height)); sheet.paste(im, (k * 300, 0))
+        os.remove(out[:-4] + '-f.png'); sheet.save(out[:-4] + '-check.jpg', quality=88)
+        return out, tn + cn + [f'Grid cover: {c}']
     n, frame = VIDEOS[kind](s, notes); notes += cn + [f'Grid cover: {c}']
     build = kind == 'words' and s.get('style') not in ('giant', 'swap', 'roll', 'blink', 'rows') or (kind, s.get('style')) in (('hearts', 'grid'), ('logo', 'build'))
     if build and not s.get('end_logo'):  # open on the finished frame, so the cover is never blank
@@ -1123,4 +1245,6 @@ def make_video(spec, out='loop.mp4'):
 
 if __name__ == '__main__':
     import sys, json
+    if sys.argv[1] == '--outro':  # finished video, new file, and the second its old logo starts (if it has one)
+        print(*add_outro(sys.argv[2], sys.argv[3], *map(float, sys.argv[4:5])), sep='\n'); sys.exit()
     print(*make_video(json.load(open(sys.argv[1])), sys.argv[2] if len(sys.argv) > 2 else 'loop.mp4'), sep='\n')
