@@ -11,8 +11,9 @@ it as <name>-check.jpg, and the still cover for the Instagram grid as <name>-cov
 """
 import os, re, math, random, shutil, subprocess
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter, ImageChops
 import emp_post as ep
+from emp_cut import cut_out, CannotCut
 from emp_post import BrandRuleError, Style, _Lab, hexrgb, heart, make, no_emoji, has_emoji, B_
 
 FPS = 30
@@ -1005,6 +1006,20 @@ COVER_WORDS = 4
 COVER_TOP = GRID[0] + 64      # words at the top always start here, 72px from the left
 COVER_PAD = 140               # clear space under the last line's baseline: to the picture, or to the grid's bottom edge when the words are at the bottom
 COVER_OVER = 100              # clear space over the capitals when the words sit under the picture
+COVER_FADE = 380              # a cutout melts into its background over this height: clear at the chin, solid behind the words
+COVER_SOFT = 600              # a full photo melts into ink over this height. Shorter looks like a band
+COVER_ICON = 820              # Instagram's Reel or carousel icon sits past here in the top right corner, so a top line ends before it
+FACE = (300, 390)             # a cutout's face, forehead to chin: small to medium
+FACE_MAX = 550                # a face in a real photo. Anything bigger is an extreme close-up
+HAIR_GAP = 70                 # clear space between the words and someone's hair
+HEART_W = 930                 # a heart on a cover, so its sides stay 75px clear
+HEART_WORDS = 990             # a heart with only words in it, 45px clear of the sides
+HEART_PAD = 28                # the least room between words and the edge of the heart around them
+LOOKS = {'top': ('cutout', 'two-colors', 'outline', 'heart-behind', 'heart-pop', 'repeat-word'),  # what a cover of one person picks from by itself,
+         'bottom': ('cutout', 'photo', 'frame', 'heart')}                                         # so posts don't all look alike
+CUTS = ('cutout', 'two-colors', 'outline', 'repeat-word', 'heart-behind', 'heart-pop')
+TRIOS = ('three', 'three-strips')
+WORDY = ('words', 'heart-words')
 
 
 def _cover_words(s, kind):
@@ -1049,7 +1064,7 @@ def _moment(s, k):
     return p, (s.get('clip_end') or _probe(p)['length']) * (.25 if k == 1 else .65)
 
 
-COVER_KEYS = ('cover_headline', 'cover_accent', 'cover_bg', 'cover_figure', 'cover_at', 'cover_clip', 'cover_keep', 'cover_text', 'cover_look', 'cover_hearts', 'faces', 'photo', 'art', 'logo_only')
+COVER_KEYS = ('cover_headline', 'cover_accent', 'cover_bg', 'cover_figure', 'cover_at', 'cover_clip', 'cover_keep', 'cover_text', 'cover_look', 'cover_stills', 'cover_hearts', 'faces', 'photo', 'art', 'logo_only')
 
 
 def _second(spec):
@@ -1077,10 +1092,7 @@ def _second(spec):
         s['cover_figure'] = more[0] if more else False
         if not more:
             s['art'] = 'heartbeat' if not now and s.get('art') in (None, 'heart') and not (kind == 'heartbeat' or kind == 'hearts' and s.get('style') in ('weeks', 'hands', 'float')) else 'heart'
-    if 'cover_look' not in own and s.get('cover_look') not in (None, 'color'):
-        s['cover_look'] = 'color'
-    elif 'cover_look' not in own and s.get('faces') and not s.get('cover_figure'):
-        s['cover_look'] = 'photo'  # words right on the photo, when they clear every face
+    s.pop('cover_look', None)  # it picks its own, from the looks with the words in the other place
     if own.get('art') or own.get('photo'):
         s['cover_figure'] = False
     return {**s, **own}
@@ -1107,45 +1119,46 @@ def _words_at(where, n, st):
     return y, GRID[0], round(y + st.baseline() - .723 * COVER_TYPE - COVER_OVER)
 
 
-def _fill(src, faces, W, h, side='under', keep=1, look='color', poly=None):
-    """Crops a photo or frame with every face whole inside the W x h window the grid shows beside the words. It keeps up to half a
-    face-height of room, and less for a close-up. look color: runs on for 240px past the window. photo: fills the whole cover, and
-    the window starts at `side`. heart: every face sits inside poly. keep: the share of the height to use, from the top, so captions
-    baked into the footage stay out. Returns the picture, or None."""
-    im = ep._open(src); sw, sh = im.size; F = ep._faces_px(faces, sw, sh); sh = round(sh * keep); im = im.crop((0, 0, sw, sh))
-    fits = [(COVER[1], side)] if look == 'photo' else [(h, 0)] if look == 'heart' else [(h + GRID[0], GRID[0] if side == 'over' else 0), (h, 0)]
-    for full, skip in fits:
+def _fill(src, faces, W, h, keep=1, clear=None, poly=None, big=FACE_MAX, least=0):
+    """Crops a photo or frame to W x h with every face whole, with room for the hair and less when it is tight. No face ends up
+    bigger than `big`. least: the smallest room to accept, in face-heights. clear: the top and bottom of the part the words and their color leave free. poly: every face
+    sits inside this shape. keep: the share of the height to use, from the top, so captions baked into the footage stay out.
+    Returns the picture, or None."""
+    im = ep._open(src); sw, sh = im.size; F = ep._faces_px(faces, sw, sh); sh = round(sh * keep); im = im.crop((0, 0, sw, sh)); y0, y1 = clear or (0, h)
+    for room in [v for v in (.75, ep.FACE_ROOM, .35, .2, .08, 0) if v >= least] if F else (0,):
         best = None
-        for room in (ep.FACE_ROOM, .35, .2, .08) if F else (0,):
-            for z in (1, 1.12, 1.25, 1.4, 1.6):
-                k = max(W / sw, full / sh) * z
-                if look == 'photo' and k > 2.3:  # blown up that far, a face turns soft
-                    break
-                cw, ch, v = W / k, full / k, h / k
-                for ox in np.linspace(0, sw - cw, 25):
-                    for oy in np.linspace(0, sh - ch, 25):
-                        n = 0; y = oy + skip / k
-                        for a, b, c, d, cut in F:
-                            if c <= ox or a >= ox + cw or d <= oy or b >= oy + ch:
-                                continue
-                            m = room * (d - b)
-                            if cut or a - m < ox or c + m > ox + cw or b - m < y or d + m > y + v or poly and not all(
-                                    ep._in_poly(((q - ox) * k, (u - y) * k), poly) for q in (a, c) for u in (b, d)):
-                                n = -99; break
-                            n += 1
-                        if n < 0 or F and not n:
-                            continue
-                        cx, cy = (np.mean([(f[0] + f[2]) / 2 for f in F]), np.mean([(f[1] + f[3]) / 2 for f in F])) if F else (sw / 2, sh * .5)
-                        off = abs((cx - ox) / cw - .5) + abs((cy - y) / v - (.42 if poly else .54))  # a little low, so hair has room
-                        if best is None or (n, -off) > best[0]:
-                            best = (n, -off), (ox, oy, ox + cw, oy + ch)
-                if best and best[0][0] == len(F):
-                    break
-            if best and best[0][0] == len(F):
+        for z in (1, 1.12, 1.25, 1.4, 1.6):
+            k = max(W / sw, h / sh) * z
+            if k > 2.3 or F and max(f[3] - f[1] for f in F) * k > big:  # blown up that far, a face turns soft or too close
                 break
+            cw, ch = W / k, h / k
+            for ox in np.linspace(0, sw - cw, 25):
+                for oy in np.linspace(0, sh - ch, 25):
+                    ok = True
+                    for a, b, c, d, cut in F:
+                        m = room * (d - b); u = min(m, .3 * (d - b))
+                        if cut or a - u < ox or c + u > ox + cw or b - m < oy + y0 / k or d + min(m, .1 * (d - b)) > oy + y1 / k or poly and not all(
+                                ep._in_poly(((q - ox) * k, (u - oy) * k), poly) for q in np.linspace(a, c, 7) for u in (b - .12 * (d - b), d)):
+                            ok = False; break
+                    if not ok:
+                        continue
+                    cx, cy = (np.mean([(f[0] + f[2]) / 2 for f in F]), np.mean([(f[1] + f[3]) / 2 for f in F])) if F else (sw / 2, sh * .5)
+                    off = abs((cx - ox) / cw - .5) + abs(((cy - oy) * k - y0) / (y1 - y0) - (.42 if poly else .56)) + (z - 1) * .3  # a little low, so hair has room
+                    if best is None or off < best[0]:
+                        best = off, (ox, oy, ox + cw, oy + ch)
         if best:
-            return im.convert('RGB').resize((W, full), Image.LANCZOS, box=best[1])
+            return im.convert('RGB').resize((W, h), Image.LANCZOS, box=best[1]).convert('RGBA')
     return None
+
+
+def _flat(name, W, H):
+    return Image.new('RGBA', (W, H), tuple(int(v) for v in _rgb(name)) + (255,))
+
+
+def _melt(im, back, a, b, up=False):
+    """The background melting into a picture between y = a and b. It is solid below b, or above a with up=True."""
+    t = np.clip((np.arange(im.height) - a) / (b - a), 0, 1); t = t * t * t * (t * (6 * t - 15) + 10); m = Image.fromarray(np.uint8(255 * (1 - t if up else t))[:, None])
+    im.paste(back, (0, 0), m.resize(im.size))
 
 
 def _shade(im, y0, y1):
@@ -1158,6 +1171,50 @@ def _shade(im, y0, y1):
     y = np.arange(H, dtype=np.float32); f = np.clip((y1 + 340 - y) / 340, 0, 1) if up else np.clip((y - y0 + 340) / 340, 0, 1)
     f = (s * f * f * (3 - 2 * f))[:, None, None]
     return Image.fromarray(_u8(a * (1 - f) + ink * f)).convert('RGBA')
+
+
+class _Person:
+    """One person cut out of a photo or frame, placed by the face."""
+    def __init__(self, src, faces, keep=1):
+        im = ep._open(src).convert('RGB'); F = ep._faces_px(faces, *im.size); im = im.crop((0, 0, im.width, round(im.height * keep)))
+        if len(F) != 1 or F[0][4]:
+            raise CannotCut('Only one person with a whole face can be cut out.')
+        self.im, k = cut_out(im, F[0]); self.x0, self.y0, self.x1, self.y1 = [v * k for v in F[0][:4]]; self.fh = self.y1 - self.y0; self.soft = 2.3 * k * self.fh
+        a = np.asarray(self.im)[..., 3] > 90
+        if a[:3].any():
+            raise CannotCut('The top of the hair is cut off in this picture.')
+        l, r = int(max(0, self.x0 - self.fh)), int(self.x1 + self.fh); self.hair = max(0, self.y0 - np.argmax(a[:, l:r].any(1))) / self.fh  # in face-heights
+        side = [np.flatnonzero(a[:, c].any(1)) for c in (slice(0, 3), slice(-3, None))]; self.sides = [q[0] if len(q) else a.shape[0] for q in side]
+
+    def box(self, size, cx, chin):
+        s = size / self.fh; return s, cx - (self.x0 + self.x1) / 2 * s, chin - self.y1 * s
+
+    def ends(self, size, cx, chin, W):
+        """The bottom of the picture, and how far under the chin the camera's own cut through a shoulder starts to show, in face-heights."""
+        s, x, y = self.box(size, cx, chin); c = [9]
+        if x > 0:
+            c.append((self.sides[0] - self.y1) / self.fh)
+        if x + self.im.width * s < W:
+            c.append((self.sides[1] - self.y1) / self.fh)
+        return y + self.im.height * s, min(c)
+
+    def draw(self, W, H, size, cx, chin, soft=0):
+        """soft: the camera's cut through a shoulder melts away over this many pixels."""
+        s, x, y = self.box(size, cx, chin); L = Image.new('RGBA', (W, H), (0, 0, 0, 0)); q = self.im.resize((round(self.im.width * s), round(self.im.height * s)), Image.LANCZOS)
+        if soft:
+            u = np.arange(q.width) + .5; g = np.ones(q.width) if x <= 0 else np.clip(u / soft, 0, 1); g = g if x + q.width >= W else np.minimum(g, np.clip((q.width - u) / soft, 0, 1))
+            a = np.asarray(q).copy(); a[..., 3] = a[..., 3] * (g * g * (3 - 2 * g)); q = Image.fromarray(a)
+        L.paste(q, (round(x), round(y))); return L
+
+
+def _outlined(L):
+    """A clean white line around a cutout, about 15px."""
+    a = L.getchannel('A').resize((L.width // 2, L.height // 2)).filter(ImageFilter.GaussianBlur(3)).point(lambda v: 255 if v > 120 else 0)
+    a = a.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(1.2)).resize(L.size, Image.LANCZOS); o = _flat('white', *L.size); o.putalpha(a); o.alpha_composite(L); return o
+
+
+def _tint(bg):
+    a, b = _rgb(bg), _rgb('white' if SETS[bg][0] != 'navy' else 'navy'); return tuple(int(v) for v in a + (b - a) * .14)
 
 
 def cover_moments(video, out='moments.jpg', start=0, end=None, n=18):
@@ -1209,56 +1266,186 @@ def cover(spec, out='cover.png'):
         raise BrandRuleError('A cover needs a headline of 1 to 4 words, or logo_only=True for the big logo alone.')
     if any(s.get(k) for k in ('sub', 'button', 'items', 'body')):
         notes.append('The cover shows only the headline. The rest goes in the video, on the next slide or in the caption.')
-    L = _Lab('cover', {}, W, H, bg); photo = s.get('photo') or ((s.get('slides') or [{}])[0].get('photo') if kind == 'slides' else None)
+    photo = s.get('photo') or ((s.get('slides') or [{}])[0].get('photo') if kind == 'slides' else None)
     faces = s.get('faces') if s.get('photo') else (s.get('slides') or [{}])[0].get('faces')
     fig = None if s.get('cover_figure') is False else s.get('cover_figure') or s.get('figure') or ((s['figures'] if isinstance(s.get('figures'), str) else (s.get('figures') or ['duo' if kind == 'ad' else 'jump'])[0]) if kind in ('figures', 'ad') else
                                     'heart-hands' if kind == 'hearts' and s.get('style') in ('hands', 'float') else None)
-    where = _pick(dict(at=s.get('cover_text') or 'top'), 'at', ('top', 'bottom'), 'place for the cover words')
-    if where == 'bottom' and FIGURES.get(fig) in ('portrait', 'hands'):
-        where = 'top'; notes.append('This figure runs off the bottom, so its words stay at the top.')
+    where = _pick(dict(at=s.get('cover_text') or 'top'), 'at', ('top', 'bottom'), 'place for the cover words'); look = s.get('cover_look')
+    if look is not None and look not in CUTS + TRIOS + WORDY + ('photo', 'frame', 'heart'):
+        raise BrandRuleError(f'A cover look is one of: {", ".join(CUTS + ("photo", "frame", "heart") + TRIOS + WORDY)}.')
+    person = photo or kind in ('clips', 'talk')
+    if look in WORDY:
+        fig = person = None
+        if not text or s.get('art'):
+            raise BrandRuleError(f'The look {look} is only the words. Pass a cover_headline and no art.')
+    elif look and (fig or not person):
+        raise BrandRuleError(f'The look {look} needs a photo or a clip of a person, and no figure.')
+    if person and not fig and look is None:
+        from zlib import crc32
+        one = len(faces if photo else s.get('faces') or []) == 1; pool = [q for q in LOOKS[where] if one or q not in CUTS] or ['photo', 'frame', 'heart']
+        pool = [q for q in pool if (q != 'repeat-word' or len(lines) == 1) and (q != 'outline' or bg in ('coral', 'teal', 'navy', 'ink'))]
+        look = ('three', 'three-strips')[crc32(text.encode()) % 2] if s.get('cover_stills') else pool[crc32(text.encode()) % len(pool)]
+    if where == 'bottom' and (FIGURES.get(fig) in ('portrait', 'hands') or look in ('heart-behind', 'heart-pop', 'repeat-word')):
+        where = 'top'; notes.append('This picture runs off the bottom, so its words stay at the top.')
+    if where == 'top' and look == 'three':
+        where = 'bottom'
+    if look == 'repeat-word' and len(lines) != 1:
+        raise BrandRuleError('The repeat-word look takes one short word, like "Autumn".')
+    if look == 'two-colors':
+        bg = {'teal': 'teal', 'ink': 'ink'}.get(bg, 'navy'); tc, hc = 'white', 'white'
+    L = _Lab('cover', {}, W, H, bg); back = L.post.copy()
+    if look == 'two-colors':
+        _melt(back, _flat('navy' if bg == 'teal' else 'teal', W, H), 300, 1700)
+    if text and where == 'top' and look not in WORDY and st.wlen(' '.join(q[0] for q in lines[0])) > COVER_ICON - 72:
+        try:
+            slim = ep.balanced(ep.tokens(text, ())[0], st, COVER_ICON - 72)
+        except BrandRuleError:
+            slim = [0] * 9
+        if len(slim) <= COVER_LINES and max(st.wlen(' '.join(q[0] for q in ln)) for ln in slim) <= COVER_ICON - 72:
+            lines = slim
+        elif FIGURES.get(fig) not in ('portrait', 'hands') and look not in ('heart-behind', 'heart-pop', 'repeat-word', 'outline'):
+            where = 'bottom'; notes.append("The first line would reach Instagram's icon in the top right corner, so the words sit at the bottom.")
     y0, top, bot = _words_at(where, len(lines), st) if text else (COVER_TOP, GRID[0] + 64, GRID[1]); ph = bot - top; done = False
+    last = y0 + (len(lines) - 1) * st.line_h() + st.baseline() if text else GRID[0] - 30; solid = round(y0 + st.baseline() - 8) if text else H + COVER_FADE; C = COVER[0]
+    wx = [x0] * len(lines); wy = [y0 + j * st.line_h() + st.baseline() for j in range(len(lines))]
+    if look == 'repeat-word':
+        d = ImageDraw.Draw(back)
+        for j in range(-1, 11):
+            if j:
+                d.text((x0, wy[0] + j * st.line_h() * 1.03), text, font=st.f, fill=_tint(bg), anchor='ls')
+    if look in WORDY:
+        done = True; wx = [(W - st.wlen(' '.join(q[0] for q in ln))) / 2 for ln in lines]; mid0 = 960 + (.723 * COVER_TYPE - (len(lines) - 1) * st.line_h()) / 2
+        wy = [mid0 + j * st.line_h() for j in range(len(lines))]; L.post = back.copy()
+        if look == 'heart-words':
+            wx, wy = _in_heart(L, lines, st, wx, wy, 'cream' if bg == 'coral' else 'coral'); tc = 'navy' if bg == 'coral' else 'white'; acc = []
 
-    def put(im):  # in the space the grid shows. A picture that runs past it goes under or over that space
-        L.post.alpha_composite(im.convert('RGBA'), ((W - im.width) // 2, bot - im.height if where == 'bottom' and im.height > ph else top if im.height > ph else top + (ph - im.height) // 2))
-    side = 'over' if where == 'bottom' and text else 'under'; look = _pick(dict(at=s.get('cover_look') or 'color'), 'at', ('color', 'photo', 'heart'), 'cover look')
+    def solo(P):
+        """One cutout: how big, where, and how its bottom ends. Raises CannotCut when it can't look right."""
+        im = back.copy(); bot = where == 'bottom'; hearts = look in ('heart-behind', 'heart-pop'); hi = GRID[0] + 40 if bot else last + HAIR_GAP; hw = 0
+        if hearts:
+            hy = last + 90; hw = min(HEART_W, (GRID[1] - 40 - hy) * 47.67 / 45.346); m = heart(hw, 'cream' if bg == 'coral' or look == 'heart-pop' and bg not in ('cream', 'sand', 'white', 'mint') else 'coral'); cy = hy + m.height / 2
+            im.alpha_composite(m, ((W - m.width) // 2, round(hy)))
+        chin = solid - COVER_FADE + 20 if bot else cy + 90 if look == 'heart-pop' else 1345
+        for size in range(min(FACE[1] + (30 if hearts or bot else 0), int(P.soft)), FACE[0] - 41, -10):
+            for q in (chin,) if bot or look == 'heart-pop' else range(chin, 1441, 15):
+                if q - size * (1 + P.hair) < hi:
+                    continue
+                for dx in (0,) if hearts else sorted(range(-130, 131, 10), key=lambda v: abs(v - 40)):
+                    cx = W / 2 + (dx if P.x0 + P.x1 < P.im.width * 1.3 else -dx); e, cutoff = P.ends(size, cx, q, W)
+                    if look == 'heart-pop':  # inside the heart below its middle, in front of it above
+                        if e < hy + m.height or cutoff < 0:
+                            continue
+                        al = Image.new('L', (W, H), 0); al.paste(m.getchannel('A'), ((W - m.width) // 2, round(hy))); ImageDraw.Draw(al).rectangle((0, 0, W, cy - 70), fill=255)
+                        A = P.draw(W, H, size, cx, q, 60); A.putalpha(ImageChops.multiply(A.getchannel('A'), al)); im.alpha_composite(A); return im
+                    if bot and e < solid - 100 or e < q + .55 * size or cutoff < (.2 if bot else .4):  # it would end in a hard edge
+                        continue
+                    A = P.draw(W, H, size, cx, q, 0 if look == 'outline' else 110); im.alpha_composite(_outlined(A) if look == 'outline' else A)
+                    if bot:
+                        _melt(im, back, solid - COVER_FADE, min(solid, e - 4))
+                    elif e < H:  # the picture stops before the cover does, so it fades out
+                        _melt(im, back, max(q + 40, e - 300), e - 4)
+                    return im
+        raise CannotCut('This picture has too little room around the person for a cutout.')
+
+    def trio(PP):
+        im = back.copy()
+        if look == 'three':
+            for P, size, cx, chin in ((PP[0], 300, 250, solid - 350), (PP[1], 300, 845, solid - 350), (PP[2], 330, 545, solid - 270)):
+                if chin - size * (1 + P.hair) < GRID[0] + 20:
+                    raise CannotCut('The words leave too little room for three pictures.')
+                im.alpha_composite(P.draw(W, H, size, cx + side, chin))
+            _melt(im, back, solid - 320, solid - 70); return im
+        a, b = (last + COVER_PAD - 20, H) if where == 'top' else (0, y0 + st.baseline() - .723 * COVER_TYPE - 90); a, b = round(a), round(b); w = W // 3
+        for j, (P, c) in enumerate(zip(PP, [q for q in ('teal', 'cream', 'coral', 'navy') if q != bg])):
+            q = _flat(c, w, b - a); chin = 550 if where == 'top' else b - a - 330
+            if chin - 272 * (1 + P.hair) < (15 if where == 'top' else GRID[0] + 20):
+                raise CannotCut('The words leave too little room for three pictures.')
+            A = P.draw(w, b - a, 272, w / 2, chin); e, cutoff = P.ends(272, w / 2, chin, w)
+            if cutoff < 9 or e < (min(b, GRID[1]) - a) - 2:
+                raise CannotCut('One picture stops too high for a strip.')
+            q.alpha_composite(A)
+            if e < b - a:
+                _melt(q, _flat(c, w, b - a), min(e - 200, GRID[1] - a), e - 4)
+            im.paste(q, (j * w, a))
+        return im
 
     def picture(src, boxes, keep=1):
-        nonlocal tc, ac, hc
-        if look == 'photo' and text:
-            im = _fill(src, boxes, W, ph, top, keep, 'photo')
+        nonlocal look, tc, ac, hc, back
+        if look in CUTS:
+            try:
+                P = _Person(src(), boxes, keep)
+                for look in dict.fromkeys((look, 'heart-pop') if where == 'top' else (look,)):  # a heart hides the edges of a tight picture
+                    try:
+                        L.post = solo(P); return
+                    except CannotCut as e:
+                        why = e
+            except CannotCut as e:
+                why = e
+            notes.append(f'{why} The cover uses the real photo in a frame instead.'); look = 'frame'; back = _flat(bg, W, H)
+        if look == 'photo':
+            f0 = solid - COVER_SOFT + 170; im = _fill(src(), boxes, W, H, keep, (GRID[0] + 10, f0 + 150) if where == 'bottom' else (last + 150, GRID[1] - 20), least=.5 if where == 'bottom' and text else 0)
+            if im is None and where == 'bottom' and text:  # behind solid ink nothing shows, so a shorter crop will do
+                q = _fill(src(), boxes, W, solid + 170, keep, (GRID[0] + 10, f0 + 150), least=.5); im = _flat('ink', W, H) if q else None
+                if q:
+                    im.paste(q, (0, 0))
             if im:
-                L.post = _shade(im, y0, y0 + len(lines) * st.line_h()); tc, ac, hc = 'white', 'coral', 'white'; return True
-            notes.append('The words would cover a face there, or the picture would turn soft, so the words sit on a color.')
+                tc, ac, hc = 'white', 'coral', 'white'
+                if text and where == 'top':
+                    im = _shade(im, y0, y0 + len(lines) * st.line_h())
+                elif text:
+                    ink = _flat('ink', W, H)
+                    for f1 in range(solid + 170, solid - 1, -34):  # a bright photo gets solid ink a little sooner, so the words read
+                        q = im.copy(); _melt(q, ink, f0, f1); z = (np.asarray(q)[round(wy[0] - .72 * COVER_TYPE):round(wy[0]), x0:, :3] / 255.) ** 2.2 @ np.array([.2126, .7152, .0722])
+                        if 1.05 / (np.percentile(z, 92) + .05) >= 3.5:
+                            break
+                    im = q
+                L.post = im; return
+            notes.append('Filling the cover would crop a face, cover it or bring it too close, so the photo sits in a frame.'); look = 'frame'
+        L.post = back.copy()
         if look == 'heart':
-            hw = round(min(930, (ph - 30) * 47.67 / 45.346)); m = heart(hw, 'white'); (bx, by, bw, bh) = ep.HEART_BOX
-            im = _fill(src, boxes, m.width, m.height, 'under', keep, 'heart', [((x - bx) / bw * m.width, (y - by) / bh * m.height) for x, y in ep.HEART_PTS])
+            hy, hz = (last + 90, GRID[1] - 40) if where == 'top' else (GRID[0] + 40, bot); hw = round(min(HEART_W, (hz - hy) * 47.67 / 45.346)); m = heart(hw, 'white'); bx, by, bw, bh = ep.HEART_BOX
+            im = _fill(src(), boxes, m.width, m.height, keep, None, [((x - bx) / bw * m.width, (y - by) / bh * m.height) for x, y in ep.HEART_PTS])
             if im:
-                im = im.convert('RGBA'); im.putalpha(m.getchannel('A')); L.post.alpha_composite(im, ((W - m.width) // 2, top + (ph - m.height) // 2)); return True
-            notes.append('No crop keeps the face whole inside the heart, so the photo fills a block instead.')
-        im = _fill(src, boxes, W, ph, side, keep)
-        if im:
-            put(im)
-        return bool(im)
-    if photo and not fig:
-        done = True; ok = picture(photo, faces or [])  # beside the words, so nothing ever covers a face
+                im.putalpha(m.getchannel('A')); L.post.alpha_composite(im, ((W - m.width) // 2, round(hy + (hz - hy - m.height) / 2))); return
+            notes.append('No crop keeps the face whole inside the heart, so the photo sits in a frame.')
+        fy, fz = (round(last + 90), GRID[1] - 72) if where == 'top' else (GRID[0] + 56, bot); h = fz - fy
+        for big, fw in [(g, v) for g in (450, FACE_MAX) for v in (C - 144, 850, 760, 680)]:  # a tall, close photo gets a narrower frame
+            im = _fill(src(), boxes, fw, h, keep, big=big)
+            if im:
+                break
+        if im is None:  # no crop works, so the whole picture is shown
+            im = ep._open(src()).convert('RGBA'); im = im.crop((0, 0, im.width, round(im.height * keep))); z = min((C - 144) / im.width, h / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
+            notes.append('No crop keeps every face whole on the cover, so it shows the whole photo.')
+        m = Image.new('L', (im.width * 2, im.height * 2)); ImageDraw.Draw(m).rounded_rectangle((0, 0, m.width - 1, m.height - 1), 110, fill=255); im.putalpha(m.resize(im.size, Image.LANCZOS))
+        L.post.alpha_composite(im, ((W - im.width) // 2, fy + (h - im.height) // 2))
+
+    def frame_of(clip, at):
+        r = subprocess.run([_ffmpeg(), '-v', 'error', '-ss', f'{float(at):.3f}', '-i', clip, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True).stdout
+        if not r:
+            raise BrandRuleError(f'There is no picture at {float(at):.2f} seconds in {os.path.basename(clip)}.')
+        import io
+        return lambda: io.BytesIO(r)
+    keep = float(s.get('cover_keep') or 1)
+    if person and not fig and look in TRIOS:
+        T = s.get('cover_stills') or []; done = True
+        if len(T) != 3 or not all(q.get('faces') and (q.get('photo') or q.get('at') is not None) for q in T):
+            raise BrandRuleError("The same person three times needs cover_stills: three different good pictures of them, each {'at': seconds, 'faces': [[l,t,r,b]]} or {'photo': file, 'faces': [...]}.")
+        try:
+            L.post = trio([_Person(q['photo'] if q.get('photo') else frame_of(q.get('clip') or _moment(dict(s, cover_at=q['at']), 1)[0], q['at'])(), q['faces'], float(q.get('keep') or keep)) for q in T])
+        except CannotCut as e:
+            raise BrandRuleError(f'Three pictures do not work here. {e} Pick another cover_look.')
+    elif photo and not fig:
+        done = True
         if faces is None:
             notes.append('No face boxes were given, so faces were not checked. Pass faces=[...] (see BRAND_RULES 7).')
-        if not ok:  # no crop keeps every face whole, so the whole photo is shown
-            im = ep._open(photo).convert('RGB'); z = min(W / im.width, ph / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
-            notes.append('No crop keeps every face whole on the cover, so it shows the whole photo.'); put(im)
-    elif kind in ('clips', 'talk') and not fig:
+        picture(lambda: photo, faces or [], keep)
+    elif person and not fig:
         if kind == 'talk' and s.get('cover_at') is None:
             raise BrandRuleError('Pick the most flattering still for the cover: open cover_moments(video), then pass cover_at (seconds) and faces for that frame. Never a face caught mid-word.')
-        clip, at = _moment(s, 1)
-        r = subprocess.run([_ffmpeg(), '-v', 'error', '-ss', f'{at:.3f}', '-i', clip, '-frames:v', '1',
-                            '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
-        if r.stdout:
-            import io
-            im = Image.open(io.BytesIO(r.stdout)).convert('RGB'); im = im.crop((0, 0, im.width, round(im.height * float(s.get('cover_keep') or 1))))
-            if not (s.get('faces') and picture(io.BytesIO(r.stdout), s['faces'], float(s.get('cover_keep') or 1))):  # boxes for that moment: the person fills the cover
-                z = min(W / im.width, ph / im.height); big = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
-                notes.append('The cover shows the whole frame, small. Pass cover_at=seconds for a good moment and faces=[...] for that frame, and the person fills it.'); put(big)
-            done = True
+        done = True
+        if not s.get('faces'):
+            notes.append('No face boxes were given, so faces were not checked. Pass cover_at=seconds for a good moment and faces=[...] for that frame.')
+        picture(frame_of(*_moment(s, 1)), s.get('faces') or [], keep)
     if fig:
         m = _mask(fig); how = FIGURES[fig]
         m = m.crop((0, 0, m.width, int(m.height * .88))) if fig == 'syringe' else m.crop((0, -int(m.height * .07), m.width, m.height)) if fig == 'jump' else m  # hides the cut sleeve, and air under the words
@@ -1286,9 +1473,9 @@ def cover(spec, out='cover.png'):
         w = min(740, (ph - 110) * 47.67 / 45.346); h = heart(w, hc); L.post.alpha_composite(h, (int((W - w) / 2), int(mid - h.height / 2)))
     if text:
         cols = ep.color_map(ep.tokens(text, ())[1], tc, acc, ac)
-        for j, ln in enumerate(lines):
-            ep.draw_words(L.txt, ln, st, x0, y0 + j * st.line_h() + st.baseline(), cols, hc)
-        _check_cover(L.txt, lines, x0, where)
+        for x, y, ln in zip(wx, wy, lines):
+            ep.draw_words(L.txt, ln, st, x, y, cols, hc)
+        _check_cover(L.txt, lines, wx, wy)
     L.post.alpha_composite(L.txt)
     return finish(L.post, COVER_TYPE if text else 0)
 
@@ -1309,14 +1496,29 @@ def post(first, slides=(), out='post.png'):
     return paths, notes
 
 
-def _check_cover(txt, lines, x0, where):
-    """Draws the words again at the locked size and place and compares pixels, so no other size can ever be handed over."""
-    lock = Style('GoogleSansFlex-680', COVER_TYPE, COVER_LEAD); ref = Image.new('RGBA', txt.size, (0, 0, 0, 0)); y0 = _words_at(where, len(lines), lock)[0]
-    for j, ln in enumerate(lines):
-        ep.draw_words(ref, ln, lock, x0, y0 + j * lock.line_h() + lock.baseline(), ['white'] * 999, 'white')
+def _in_heart(L, lines, st, wx, wy, color):
+    """Draws the big heart and moves the words inside it to where they are farthest from its edge."""
+    W, H = L.post.size; h = heart(HEART_WORDS, color); L.post.alpha_composite(h, ((W - h.width) // 2, 960 - h.height // 2)); d = 4
+    t = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    for x, y, ln in zip(wx, wy, lines):
+        ep.draw_words(t, ln, st, x, y, ['white'] * 999, 'white')
+    m = Image.new('L', (W, H)); m.paste(h.getchannel('A'), ((W - h.width) // 2, 960 - h.height // 2)); m = m.resize((W // d, H // d)).point(lambda v: 255 if v > 250 else 0)
+    ty, tx = np.nonzero(np.asarray(t.getchannel('A').resize((W // d, H // d), Image.BOX)) > 0)
+    for pad in range(80, HEART_PAD - 1, -4):
+        a = np.asarray(m.filter(ImageFilter.MinFilter(2 * (pad // d) + 1))) > 0; fit = [(abs(x) + abs(y), x, y) for x in range(-15, 16) for y in range(-60, 61) if a[ty + y, tx + x].all()]
+        if fit:
+            _, x, y = min(fit); return [v + x * d for v in wx], [v + y * d for v in wy]
+    raise BrandRuleError('These words would touch the edge of the heart. Use fewer or shorter words, like "Why Us?", or another cover_look.')
+
+
+def _check_cover(txt, lines, wx, wy):
+    """Draws the words again at the locked size and compares pixels, so no other size can ever be handed over."""
+    lock = Style('GoogleSansFlex-680', COVER_TYPE, COVER_LEAD); ref = Image.new('RGBA', txt.size, (0, 0, 0, 0))
+    for x, y, ln in zip(wx, wy, lines):
+        ep.draw_words(ref, ln, lock, x, y, ['white'] * 999, 'white')
     a, b = (np.asarray(i)[..., 3] > 100 for i in (txt, ref)); box = txt.getbbox()
-    if not box or (a != b).mean() > .0005 or box[2] > txt.width - x0 + 20:
-        raise BrandRuleError(f'The cover failed its type check: every cover uses {COVER_TYPE}px type in the same place.')
+    if not box or (a != b).mean() > .0005 or box[0] < 60 or box[2] > txt.width - 52 or box[1] < GRID[0] or box[3] > GRID[1]:
+        raise BrandRuleError(f'The cover failed its type check: every cover uses {COVER_TYPE}px type inside what the grid shows.')
 
 
 def check_covers(paths):

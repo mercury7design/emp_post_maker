@@ -74,7 +74,7 @@ Count up, roll like an odometer, or fill in 8 hearts, one per week. A giant numb
 - Never build another logo ending for a talking video, and never change the outro's colors, speed or sound.
 - Music under the voice stops within 0.35 seconds of the outro starting, because the notes clash with it.
 - No logo earlier in the video.
-- **Color comes before the outro.** Footage of people gets a color grade: natural, bright, airy and professional. Skin looks like skin, and the picture is never darker than the original. Captions, brand orange and the outro keep their exact colors. Theo grades it and approves stills before a finished video is exported. The post maker leaves color alone.
+- **Color comes before the outro.** Footage of people gets a color grade: natural, bright, airy and professional. Skin looks like skin, and the picture is never darker than the original. **Every shot is perfectly exposed:** blacks as deep as the original's, and nothing newly blown out to white. Captions, brand orange and the outro keep their exact colors. Theo grades it and approves stills before a finished video is exported. The post maker leaves color alone.
 
 ## Logo, button and extras
 
@@ -82,7 +82,7 @@ Count up, roll like an odometer, or fill in 8 hearts, one per week. A giant numb
 - The logo may arrive one line at a time. A video may also have no logo.
 - A button may pulse, and it is there from the first frame. Its sparkles are uneven in size, place and timing.
 - Confetti is good.
-- A brand pattern may scroll only with rounded edges and a perfect loop.
+- No medical icon patterns, tiles or textures. Theo never approved them.
 
 ## Sound and length
 
@@ -92,7 +92,7 @@ Loops run 2 to 4 seconds before they repeat. Several figures or slides run as lo
 
 Every video comes with two covers to pick from, saved next to it as `<name>-cover-1.png` and `<name>-cover-2.png`. The cover rules are in BRAND_RULES.md section 7a, and they're the same for every post. If the headline has more than 4 words, pass a shorter `cover_headline`. Covers use finished art, never a half-drawn frame.
 
-For anyone talking, pick the most flattering still first. Open `cover_moments('in.mp4', 'moments.jpg')`, choose, and pass `cover_at` (seconds) with `faces` for that frame. The maker won't guess a moment for a talking video. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`.
+For anyone talking, pick the most flattering still first. Open `cover_moments('in.mp4', 'moments.jpg')`, choose, and pass `cover_at` (seconds) with `faces` for that frame. The maker won't guess a moment for a talking video. With a face box it cuts the person out by itself, which is Theo's favorite kind of cover. When there are three good moments of the same person, use `cover_look='three'` or `'three-strips'` with `cover_stills`. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`.
 
 ## What to pass to `make_video()`
 
@@ -114,4 +114,4 @@ For anyone talking, pick the most flattering still first. Open `cover_moments('i
 | `logo` | An opener or closer | `bg`, `style` (beat, build) |
 | `ready` | Theo's finished loops, no words needed | `name` (logo-heart, elite-rows, heart-wave, stethoscope, earring) |
 
-`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the covers `cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text` (top or bottom), `cover_look` (color, photo, heart) and `cover_2`. `clips` and `talk` also take `cover_at` (seconds) and `cover_keep`. `covers(spec, 'name')` makes the two covers alone, and `check_covers([...])` checks finished ones.
+`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the covers `cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text` (top or bottom), `cover_look` (13 looks, listed in BRAND_RULES.md 7a), `cover_stills` and `cover_2`. `clips` and `talk` also take `cover_at` (seconds) and `cover_keep`. `covers(spec, 'name')` makes the two covers alone, and `check_covers([...])` checks finished ones.

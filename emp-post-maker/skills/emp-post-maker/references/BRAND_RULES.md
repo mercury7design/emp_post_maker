@@ -102,26 +102,51 @@ Everything you make for Instagram comes with **two covers to pick from**: videos
 - **All cover text is the same size, always 176px,** even when it's a single word. It never shrinks and never grows. If the words don't fit, use fewer.
 - **1 to 4 short words,** in 3 lines or fewer: a message ("One Seat Left"), a quote (“It's Life Changing”), a question ("New Career?") or one word ("Autumn").
 - **One block of text and one picture.** No supporting line, button, small print or second text. Details go in the video, on the next slide or in the caption.
-- **Words sit at the top or the bottom, and the feed mixes both.** The first cover has them at the top and the second at the bottom. `cover_text='bottom'` swaps the pair. A figure that runs off the bottom keeps its words at the top.
-- **Give the words room.** 140px of clear space under the last line, down to the picture or to the grid's bottom edge. 100px between a picture and the words under it. The script locks both.
+- **Words sit at the top or the bottom, and the feed mixes both.** The first cover has them at the top and the second at the bottom. `cover_text='bottom'` swaps the pair. A picture that runs off the bottom keeps its words at the top. Words alone sit in the middle.
+- **Give the words room.** 140px of clear space under the last line at the bottom of the grid, about the same down to a silhouette, and 90px to a heart or a frame. The script locks it.
+- **Hair and words never touch.** The script keeps 70px between them.
+- **Keep the top right corner clear.** Instagram puts its Reel or carousel icon there, so a first line at the top ends before 820px. If it can't, the script moves the words to the bottom.
+- No bar, line or box under the words.
 - **All-white words are encouraged,** and they're the standard on coral, teal and every second cover. One orange word is fine on navy, ink, cream or a photo: `cover_accent=['Mrs. Q']`. Navy words on cream are fine too.
 
 **People**
 
 - **Always pick the most flattering still of the person.** A real smile or a relaxed mouth, eyes open and looking at the camera, a sharp face, even light, and the whole face and hair in the grid view. For a video, look through `cover_moments(video, 'moments.jpg')`, then look closer around the best two with `start` and `end`. The best smiles often come just before or after someone speaks, so look through the original footage when you have it. One great frame beats two okay ones: use it on both covers.
 - **Never a face caught mid-word,** mid-blink, squinting, with lips pressed or bitten, turned away, or with hard stripes of sun across it.
-- Close up or farther away are both fine, as long as the whole face shows. A close-up may have less than half a face-height of space.
+- **Never an extreme close-up.** Cutouts have a small or medium face, about 300 to 430px from forehead to chin. In a real photo it's never over 550px.
 - No captions in the picture. `cover_keep=.75` uses only the top 75% of the frame.
 
-**Picture**
+**Looks**
 
-- `cover_look='color'` puts the picture beside a block of color. `'photo'` puts the words right on the photo, over a soft ink fade, and never over a face. `'heart'` puts the photo inside the brand heart. When a picture can't take the look, the script uses a color block and says so.
+Pass one as `cover_look`. Without one, the script picks a look that suits the words, so covers don't all look alike. Don't use the same look as either of the last two posts.
+
+| `cover_look` | What it is |
+|---|---|
+| `cutout` | The person cut out on a plain brand color. **Theo's favorite.** With the words at the bottom, the person fades into them |
+| `two-colors` | The cutout on navy blending into teal |
+| `outline` | The cutout with a clean white line around it. Never a drop shadow |
+| `repeat-word` | The cutout in front of one word repeated down the cover, in a quiet tint. Takes a single short word, like "Autumn" |
+| `heart-behind` | The cutout in front of one big heart |
+| `heart-pop` | The person popping out of a big heart. Loved |
+| `heart` | A real photo inside the heart. Loved |
+| `photo` | A real photo filling the cover, with ink fading in behind the words |
+| `frame` | A real photo in a rounded frame |
+| `three` | Three different good pictures of the same person, cut out together on one color. A favorite |
+| `three-strips` | The same three, each on a strip of brand color. A favorite |
+| `heart-words` | No picture: the words inside a big heart |
+| `words` | No picture: just the words on a plain color |
+
+- The three looks need `cover_stills=[{'at': 3.5, 'faces': [[l,t,r,b]]}, {...}, {...}]`, or `'photo'` in place of `'at'`.
+- **Fades are gradual.** On a full photo the ink spreads over about 600px and starts under the chin. A cutout melts into its own background color over about 380px. The color never covers a face.
+- **A heart never touches the sides of the cover, and words inside a heart never touch its edge.**
+- **No patterns behind anything.** No medical icon patterns, tiles or textures. Theo never approved them.
+- The script cuts people out by itself, hair included, when it has one face box. If the picture is too tight, or can't be cut cleanly, it uses a frame and says so. If it says to install `onnxruntime`, do that and build the cover again.
+- With no photo, use a silhouette, the heart, the heartbeat line, the 8 hearts, `heart-words` or `words`. **One or two silhouettes per post, counting the cover she uses.** Don't use the same silhouette or background as either of the last two posts.
 - **No logo on a cover, unless the logo is the only thing on it** (`logo_only=True`). Hearts around it are fine (`cover_hearts=True`). Use a logo cover about once every 9 posts.
-- **One or two silhouettes per post, counting the cover she uses.** Many posts need none: use a photo, the heart, the heartbeat line or the 8 hearts. Don't use the same silhouette or background as either of the last two posts.
 
 **The pair**
 
-The two look clearly different: another background color, the words in the other place, and another picture, look or moment. `cover_2={...}` changes the second one (`cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text`, `cover_look`, `photo`, `faces`, `art`, `cover_at`, `cover_keep`).
+The two look clearly different: another background color, the words in the other place, and another look, picture or moment. `cover_2={...}` changes the second one (`cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text`, `cover_look`, `cover_stills`, `photo`, `faces`, `art`, `cover_at`, `cover_keep`).
 
 The script draws the words again at the locked size, compares them, and refuses a cover that doesn't match. Run `check_covers([...])` on the finished files.
 
