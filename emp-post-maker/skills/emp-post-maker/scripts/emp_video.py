@@ -11,7 +11,7 @@ it as <name>-check.jpg, and the still cover for the Instagram grid as <name>-cov
 """
 import os, re, math, random, shutil, subprocess
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 import emp_post as ep
 from emp_post import BrandRuleError, Style, _Lab, hexrgb, heart, make, no_emoji, has_emoji, B_
 
@@ -1002,7 +1002,9 @@ COVER_TYPE = 176              # the one type size on every cover. It never shrin
 COVER_LEAD = .98
 COVER_LINES = 3
 COVER_WORDS = 4
-COVER_TOP = GRID[0] + 64      # the words always start here, 72px from the left
+COVER_TOP = GRID[0] + 64      # words at the top always start here, 72px from the left
+COVER_PAD = 140               # clear space under the last line's baseline: to the picture, or to the grid's bottom edge when the words are at the bottom
+COVER_OVER = 100              # clear space over the capitals when the words sit under the picture
 
 
 def _cover_words(s, kind):
@@ -1047,18 +1049,18 @@ def _moment(s, k):
     return p, (s.get('clip_end') or _probe(p)['length']) * (.25 if k == 1 else .65)
 
 
-COVER_KEYS = ('cover_headline', 'cover_accent', 'cover_bg', 'cover_figure', 'cover_at', 'cover_clip', 'faces', 'photo', 'art', 'logo_only')
+COVER_KEYS = ('cover_headline', 'cover_accent', 'cover_bg', 'cover_figure', 'cover_at', 'cover_clip', 'cover_keep', 'cover_text', 'faces', 'photo', 'art', 'logo_only')
 
 
 def _second(spec):
-    """The same post as a clearly different cover: another color, all-white words and another picture. cover_2={...} changes any of it."""
+    """The same post as a clearly different cover: another color, all-white words in the other place, and another picture. cover_2={...} changes any of it."""
     s = dict(spec); kind = s.get('video') or ('logo' if s.get('logo_only') else 'post'); own = s.pop('cover_2', None) or {}
     bad = [k for k in own if k not in COVER_KEYS]
     if bad:
         raise BrandRuleError(f'cover_2 takes {", ".join(COVER_KEYS)}. It does not take {bad[0]}.')
     if kind == 'ready':
         return dict(logo_only=True, video='logo', bg=own.get('cover_bg') or ('navy' if s.get('name') == 'heart-wave' else 'coral'))
-    s['cover_bg'] = {'coral': 'navy', 'navy': 'coral', 'ink': 'coral', 'teal': 'navy'}.get(_cover_bg(s, kind), 'teal'); s['cover_accent'] = []
+    s['cover_bg'] = {'coral': 'navy', 'navy': 'coral', 'ink': 'coral', 'teal': 'navy'}.get(_cover_bg(s, kind), 'teal'); s['cover_accent'] = []; s['cover_text'] = 'top' if s.get('cover_text') == 'bottom' else 'bottom'
     first = s.get('cover_figure') or s.get('figure') or (s.get('figures') if isinstance(s.get('figures'), str) else (s.get('figures') or [None])[0])
     if kind in ('clips', 'talk') and not first:
         if s.get('faces') and s.get('cover_at') is None:
@@ -1090,6 +1092,45 @@ def covers(spec, stem):
         os.remove(P[0]); raise
     check_covers(P)
     return P, list(dict.fromkeys(n + m)) + [f'Two covers to pick from: {P[0]} and {P[1]}']
+
+
+def _words_at(where, n, st):
+    """The top of the first line, and the top and bottom of the picture as the grid shows it. Two places only, both locked."""
+    last = (n - 1) * st.line_h() + st.baseline()
+    if where == 'top':
+        return COVER_TOP, round(COVER_TOP + last + COVER_PAD), GRID[1]
+    y = GRID[1] - COVER_PAD - last
+    return y, GRID[0], round(y + st.baseline() - .723 * COVER_TYPE - COVER_OVER)
+
+
+def _fill(src, faces, W, h, side, tight, keep=1):
+    """Crops a photo or frame to fill W x h with every face whole and half a face-height of room, and runs it on for 240px past what
+    the grid shows. tight: footage framed too close for that keeps the most room it has.
+    keep: the share of the height to use, from the top, so captions baked into the footage stay out. Returns the picture, or None."""
+    im = ep._open(src); sw, sh = im.size; F = ep._faces_px(faces, sw, sh); sh = round(sh * keep); im = im.crop((0, 0, sw, sh)); best = None
+    for room in (ep.FACE_ROOM, .35, .2, .08) if tight and F else (ep.FACE_ROOM,):
+        for more in (GRID[0], 0):
+            for z in (1, 1.12, 1.25, 1.4, 1.6):
+                k = max(W / sw, (h + more) / sh) * z; cw, ch, v = W / k, (h + more) / k, h / k; skip = ch - v if side == 'over' else 0
+                for ox in np.linspace(0, sw - cw, 25):
+                    for oy in np.linspace(0, sh - ch, 25):
+                        n = 0; y = oy + skip
+                        for a, b, c, d, cut in F:
+                            if c <= ox or a >= ox + cw or d <= oy or b >= oy + ch:
+                                continue
+                            m = room * (d - b)
+                            if cut or a - m < ox or c + m > ox + cw or b - m < y or d + m > y + v:
+                                n = -99; break
+                            n += 1
+                        if n < 0 or F and not n:
+                            continue
+                        cx, cy = (np.mean([(f[0] + f[2]) / 2 for f in F]), np.mean([(f[1] + f[3]) / 2 for f in F])) if F else (sw / 2, sh * .5)
+                        off = abs((cx - ox) / cw - .5) + abs((cy - y) / v - .54)  # a little low, so hair has room
+                        if best is None or (n, -off) > best[0]:
+                            best = (n, -off), (ox, oy, ox + cw, oy + ch), h + more
+                if best and best[0][0] == len(F):
+                    return im.convert('RGB').resize((W, best[2]), Image.LANCZOS, box=best[1])
+    return im.convert('RGB').resize((W, best[2]), Image.LANCZOS, box=best[1]) if best else None
 
 
 def cover(spec, out='cover.png'):
@@ -1127,36 +1168,39 @@ def cover(spec, out='cover.png'):
     faces = s.get('faces') if s.get('photo') else (s.get('slides') or [{}])[0].get('faces')
     fig = None if s.get('cover_figure') is False else s.get('cover_figure') or s.get('figure') or ((s['figures'] if isinstance(s.get('figures'), str) else (s.get('figures') or ['duo' if kind == 'ad' else 'jump'])[0]) if kind in ('figures', 'ad') else
                                     'heart-hands' if kind == 'hearts' and s.get('style') in ('hands', 'float') else None)
-    end = int(COVER_TOP + len(lines) * st.line_h()); top = end + 36 if text else GRID[0] + 64; ph = GRID[1] - top; done = False
+    where = _pick(dict(at=s.get('cover_text') or 'top'), 'at', ('top', 'bottom'), 'place for the cover words')
+    if where == 'bottom' and FIGURES.get(fig) in ('portrait', 'hands'):
+        where = 'top'; notes.append('This figure runs off the bottom, so its words stay at the top.')
+    y0, top, bot = _words_at(where, len(lines), st) if text else (COVER_TOP, GRID[0] + 64, GRID[1]); ph = bot - top; done = False
+
+    def put(im):  # in the space the grid shows. A picture that runs past it goes under or over that space
+        L.post.alpha_composite(im.convert('RGBA'), ((W - im.width) // 2, bot - im.height if where == 'bottom' and im.height > ph else top if im.height > ph else top + (ph - im.height) // 2))
+    side = 'over' if where == 'bottom' and text else 'under'
     if photo and not fig:
-        try:  # the photo sits under the words, so nothing ever covers a face
-            im, _, n = ep.place_photo(photo, W, ph, faces); L.post.alpha_composite(im.convert('RGBA'), (0, top)); done = True
-        except BrandRuleError:  # no crop leaves every face its room, so the whole photo is shown
-            im = ImageOps.exif_transpose(Image.open(photo)).convert('RGB'); z = min(W / im.width, ph / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
-            L.post.alpha_composite(im.convert('RGBA'), ((W - im.width) // 2, top + (ph - im.height) // 2)); done = True
+        im = _fill(photo, faces or [], W, ph, side, False); done = True  # beside the words, so nothing ever covers a face
+        if faces is None:
+            notes.append('No face boxes were given, so faces were not checked. Pass faces=[...] (see BRAND_RULES 7).')
+        if im is None:  # no crop leaves every face its room, so the whole photo is shown
+            im = ep._open(photo).convert('RGB'); z = min(W / im.width, ph / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
             notes.append('No crop keeps every face whole on the cover, so it shows the whole photo.')
+        put(im)
     elif kind in ('clips', 'talk') and not fig:
         clip, at = _moment(s, 1)
         r = subprocess.run([_ffmpeg(), '-v', 'error', '-ss', f'{at:.3f}', '-i', clip, '-frames:v', '1',
                             '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
         if r.stdout:
             import io
-            im = Image.open(io.BytesIO(r.stdout)).convert('RGB')
-            try:  # boxes for that moment: the person fills the cover, with every face whole
-                big = ep.place_photo(io.BytesIO(r.stdout), W, ph, s['faces'])[0] if s.get('faces') else None
-            except BrandRuleError:
-                big = None
-            if big:
-                im = big
-            else:
-                z = min(W / im.width, ph / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
+            im = Image.open(io.BytesIO(r.stdout)).convert('RGB'); im = im.crop((0, 0, im.width, round(im.height * float(s.get('cover_keep') or 1))))
+            big = _fill(io.BytesIO(r.stdout), s['faces'], W, ph, side, True, float(s.get('cover_keep') or 1)) if s.get('faces') else None  # boxes for that moment: the person fills the cover
+            if big is None:
+                z = min(W / im.width, ph / im.height); big = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
                 notes.append('The cover shows the whole frame, small. Pass cover_at=seconds for a good moment and faces=[...] for that frame, and the person fills it.')
-            L.post.alpha_composite(im.convert('RGBA'), ((W - im.width) // 2, top + (ph - im.height) // 2)); done = True
+            put(big); done = True
     if fig:
         m = _mask(fig); how = FIGURES[fig]
         m = m.crop((0, 0, m.width, int(m.height * .88))) if fig == 'syringe' else m.crop((0, -int(m.height * .07), m.width, m.height)) if fig == 'jump' else m  # hides the cut sleeve, and air under the words
         if how == 'whole':
-            k = min((COVER[0] - 144) / m.width, (ph - 50) / m.height); y = GRID[1] - 50 - k * m.height
+            k = min((COVER[0] - 144) / m.width, (ph - 50) / m.height); y = bot - (50 if where == 'top' else 0) - k * m.height
         else:  # runs off the bottom of the whole cover, so the grid crop cannot leave a gap under it
             k = (1.12 * W if how == 'hands' else COVER[0] - 2 * GAP) / m.width; y = max(top, (GRID[1] if still else H) - k * m.height)
         r, g = _place(m, W, H, k, (W - k * m.width) / 2, y); a = _arr(L.post).astype(np.float32)
@@ -1180,8 +1224,8 @@ def cover(spec, out='cover.png'):
     if text:
         cols = ep.color_map(ep.tokens(text, ())[1], tc, acc, ac)
         for j, ln in enumerate(lines):
-            ep.draw_words(L.txt, ln, st, x0, COVER_TOP + j * st.line_h() + st.baseline(), cols, hc)
-        _check_cover(L.txt, lines, x0)
+            ep.draw_words(L.txt, ln, st, x0, y0 + j * st.line_h() + st.baseline(), cols, hc)
+        _check_cover(L.txt, lines, x0, where)
     L.post.alpha_composite(L.txt)
     return finish(L.post, COVER_TYPE if text else 0)
 
@@ -1202,11 +1246,11 @@ def post(first, slides=(), out='post.png'):
     return paths, notes
 
 
-def _check_cover(txt, lines, x0):
+def _check_cover(txt, lines, x0, where):
     """Draws the words again at the locked size and place and compares pixels, so no other size can ever be handed over."""
-    lock = Style('GoogleSansFlex-680', COVER_TYPE, COVER_LEAD); ref = Image.new('RGBA', txt.size, (0, 0, 0, 0))
+    lock = Style('GoogleSansFlex-680', COVER_TYPE, COVER_LEAD); ref = Image.new('RGBA', txt.size, (0, 0, 0, 0)); y0 = _words_at(where, len(lines), lock)[0]
     for j, ln in enumerate(lines):
-        ep.draw_words(ref, ln, lock, x0, COVER_TOP + j * lock.line_h() + lock.baseline(), ['white'] * 999, 'white')
+        ep.draw_words(ref, ln, lock, x0, y0 + j * lock.line_h() + lock.baseline(), ['white'] * 999, 'white')
     a, b = (np.asarray(i)[..., 3] > 100 for i in (txt, ref)); box = txt.getbbox()
     if not box or (a != b).mean() > .0005 or box[2] > txt.width - x0 + 20:
         raise BrandRuleError(f'The cover failed its type check: every cover uses {COVER_TYPE}px type in the same place.')

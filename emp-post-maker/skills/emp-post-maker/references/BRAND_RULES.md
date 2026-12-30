@@ -97,10 +97,12 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 
 Everything you make for Instagram comes with **two covers to pick from**, whether it's a video, a finished video with the outro added, a photo, a carousel or a single picture. `make_video()`, `add_outro()` and `post()` save them as `<name>-cover-1.png` and `<name>-cover-2.png`. She picks one. On a still post it's the first picture. The script won't save a 4:5 layout on its own.
 
-- **The two look clearly different:** another background color and another picture, or another moment of a video. `cover_2={...}` changes the second one (`cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `photo`, `faces`, `art`, `cover_at`).
+- **The two look clearly different:** another background color, the words in the other place, and another picture or another moment of a video. `cover_2={...}` changes the second one (`cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text`, `photo`, `faces`, `art`, `cover_at`).
 - **All-white words are encouraged,** and they're the standard on coral, teal and every second cover. An accent word is optional: `cover_accent=['Here']` adds one, `cover_accent=[]` takes it off.
 
-- **One type size on every cover, always 176px,** in the same font, starting in the same spot. It never shrinks. If the words don't fit, use fewer.
+- **One type size on every cover, always 176px,** in the same font. It never shrinks. If the words don't fit, use fewer.
+- **Words sit at the top or the bottom, and the feed mixes both.** The first cover has them at the top and the second at the bottom. `cover_text='bottom'` swaps the pair. A figure that runs off the bottom keeps its words at the top.
+- **Give the words room.** 140px of clear space under the last line, down to the picture or to the grid's bottom edge. 100px between a picture and the words under it. The script locks both.
 - **1 to 4 short words,** in 3 lines or fewer. "One Seat Left". "Rooting for You!"
 - **One block of text and one picture.** No supporting line, button, small print or second text. Details go in the video, on the next slide or in the caption.
 - **No logo, or the big logo alone** (`logo_only=True`). Never a small logo in a corner. Use the big logo cover about once every 9 posts.

@@ -92,7 +92,7 @@ Loops run 2 to 4 seconds before they repeat. Several figures or slides run as lo
 
 Every video comes with two covers to pick from, saved next to it as `<name>-cover-1.png` and `<name>-cover-2.png`. The cover rules are in BRAND_RULES.md section 7a, and they're the same for every post. If the headline has more than 4 words, pass a shorter `cover_headline`. Covers use finished art, never a half-drawn frame.
 
-For real footage, pick the moment: `cover_at` (seconds) with `faces` for that frame, so the person fills the cover. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`. Eyes open, mouth relaxed, no captions in the picture.
+For real footage, pick the moment: `cover_at` (seconds) with `faces` for that frame, so the person fills the cover. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`. Eyes open, mouth relaxed. If captions are baked into the footage, `cover_keep=.75` uses only the top 75% of the frame, so they stay out.
 
 ## What to pass to `make_video()`
 
@@ -114,4 +114,4 @@ For real footage, pick the moment: `cover_at` (seconds) with `faces` for that fr
 | `logo` | An opener or closer | `bg`, `style` (beat, build) |
 | `ready` | Theo's finished loops, no words needed | `name` (logo-heart, elite-rows, heart-wave, stethoscope, earring) |
 
-`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the covers `cover_headline`, `cover_accent`, `cover_bg`, `cover_figure` and `cover_2`. `clips` and `talk` also take `cover_at` (seconds). `covers(spec, 'name')` makes the two covers alone, and `check_covers([...])` checks finished ones.
+`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the covers `cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text` (top or bottom) and `cover_2`. `clips` and `talk` also take `cover_at` (seconds) and `cover_keep`. `covers(spec, 'name')` makes the two covers alone, and `check_covers([...])` checks finished ones.
