@@ -70,7 +70,7 @@ Count up, roll like an odometer, or fill in 8 hearts, one per week. A giant numb
 **Any video with a person talking ends on the logo outro. No exceptions.** The outro is "Line by line": the logo arrives one line at a time on ink, white words and coral heart, with rising notes, 2.4 seconds. Theo picked it on December 30, 2026.
 
 - New clips of someone talking: use the `talk` video. It keeps their voice, plays the clips at full length and adds the outro by itself.
-- A video that's already finished: `add_outro('in.mp4', 'out.mp4', cover_headline='Meet Mrs. Q')`. It makes the two covers as well. If the video ends on an old logo, pass `old_end`, the second where that logo starts, so it's replaced.
+- A video that's already finished: `add_outro('in.mp4', 'out.mp4', cover_headline='Meet Mrs. Q', cover_at=9.5, faces=[[l, t, r, b]])`. It makes the two covers as well. If the video ends on an old logo, pass `old_end`, the second where that logo starts, so it's replaced.
 - Never build another logo ending for a talking video, and never change the outro's colors, speed or sound.
 - Music under the voice stops within 0.35 seconds of the outro starting, because the notes clash with it.
 - No logo earlier in the video.
@@ -92,7 +92,7 @@ Loops run 2 to 4 seconds before they repeat. Several figures or slides run as lo
 
 Every video comes with two covers to pick from, saved next to it as `<name>-cover-1.png` and `<name>-cover-2.png`. The cover rules are in BRAND_RULES.md section 7a, and they're the same for every post. If the headline has more than 4 words, pass a shorter `cover_headline`. Covers use finished art, never a half-drawn frame.
 
-For real footage, pick the moment: `cover_at` (seconds) with `faces` for that frame, so the person fills the cover. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`. Eyes open, mouth relaxed. If captions are baked into the footage, `cover_keep=.75` uses only the top 75% of the frame, so they stay out.
+For anyone talking, pick the most flattering still first. Open `cover_moments('in.mp4', 'moments.jpg')`, choose, and pass `cover_at` (seconds) with `faces` for that frame. The maker won't guess a moment for a talking video. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`.
 
 ## What to pass to `make_video()`
 
@@ -114,4 +114,4 @@ For real footage, pick the moment: `cover_at` (seconds) with `faces` for that fr
 | `logo` | An opener or closer | `bg`, `style` (beat, build) |
 | `ready` | Theo's finished loops, no words needed | `name` (logo-heart, elite-rows, heart-wave, stethoscope, earring) |
 
-`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the covers `cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text` (top or bottom) and `cover_2`. `clips` and `talk` also take `cover_at` (seconds) and `cover_keep`. `covers(spec, 'name')` makes the two covers alone, and `check_covers([...])` checks finished ones.
+`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the covers `cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text` (top or bottom), `cover_look` (color, photo, heart) and `cover_2`. `clips` and `talk` also take `cover_at` (seconds) and `cover_keep`. `covers(spec, 'name')` makes the two covers alone, and `check_covers([...])` checks finished ones.

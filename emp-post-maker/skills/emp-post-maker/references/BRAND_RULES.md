@@ -95,19 +95,35 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 
 ## 7a. Covers: what the Instagram grid shows
 
-Everything you make for Instagram comes with **two covers to pick from**, whether it's a video, a finished video with the outro added, a photo, a carousel or a single picture. `make_video()`, `add_outro()` and `post()` save them as `<name>-cover-1.png` and `<name>-cover-2.png`. She picks one. On a still post it's the first picture. The script won't save a 4:5 layout on its own.
+Everything you make for Instagram comes with **two covers to pick from**: videos, finished videos with the outro added, photos, carousels and single pictures. `make_video()`, `add_outro()` and `post()` save them as `<name>-cover-1.png` and `<name>-cover-2.png`. She picks one. On a still post it's the first picture. The script won't save a 4:5 layout on its own.
 
-- **The two look clearly different:** another background color, the words in the other place, and another picture or another moment of a video. `cover_2={...}` changes the second one (`cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text`, `photo`, `faces`, `art`, `cover_at`).
-- **All-white words are encouraged,** and they're the standard on coral, teal and every second cover. An accent word is optional: `cover_accent=['Here']` adds one, `cover_accent=[]` takes it off.
+**Words**
 
-- **One type size on every cover, always 176px,** in the same font. It never shrinks. If the words don't fit, use fewer.
+- **All cover text is the same size, always 176px,** even when it's a single word. It never shrinks and never grows. If the words don't fit, use fewer.
+- **1 to 4 short words,** in 3 lines or fewer: a message ("One Seat Left"), a quote (“It's Life Changing”), a question ("New Career?") or one word ("Autumn").
+- **One block of text and one picture.** No supporting line, button, small print or second text. Details go in the video, on the next slide or in the caption.
 - **Words sit at the top or the bottom, and the feed mixes both.** The first cover has them at the top and the second at the bottom. `cover_text='bottom'` swaps the pair. A figure that runs off the bottom keeps its words at the top.
 - **Give the words room.** 140px of clear space under the last line, down to the picture or to the grid's bottom edge. 100px between a picture and the words under it. The script locks both.
-- **1 to 4 short words,** in 3 lines or fewer. "One Seat Left". "Rooting for You!"
-- **One block of text and one picture.** No supporting line, button, small print or second text. Details go in the video, on the next slide or in the caption.
-- **No logo, or the big logo alone** (`logo_only=True`). Never a small logo in a corner. Use the big logo cover about once every 9 posts.
-- The script draws the words again at the locked size, compares them, and refuses a cover that doesn't match. Run `check_covers([...])` on the finished files.
+- **All-white words are encouraged,** and they're the standard on coral, teal and every second cover. One orange word is fine on navy, ink, cream or a photo: `cover_accent=['Mrs. Q']`. Navy words on cream are fine too.
+
+**People**
+
+- **Always pick the most flattering still of the person.** Eyes open, a real smile or a relaxed closed mouth, looking at the camera, sharp, good light. For a video, look through `cover_moments(video, 'moments.jpg')`, then look closer around the best two with `start` and `end`. If you wouldn't post it of yourself, keep looking.
+- **Never a face caught mid-word,** mid-blink or mid-chew.
+- Close up or farther away are both fine, as long as the whole face shows. A close-up may have less than half a face-height of space.
+- No captions in the picture. `cover_keep=.75` uses only the top 75% of the frame.
+
+**Picture**
+
+- `cover_look='color'` puts the picture beside a block of color. `'photo'` puts the words right on the photo, over a soft ink fade, and never over a face. `'heart'` puts the photo inside the brand heart. When a picture can't take the look, the script uses a color block and says so.
+- **No logo on a cover, unless the logo is the only thing on it** (`logo_only=True`). Hearts around it are fine (`cover_hearts=True`). Use a logo cover about once every 9 posts.
 - **One or two silhouettes per post, counting the cover she uses.** Many posts need none: use a photo, the heart, the heartbeat line or the 8 hearts. Don't use the same silhouette or background as either of the last two posts.
+
+**The pair**
+
+The two look clearly different: another background color, the words in the other place, and another picture, look or moment. `cover_2={...}` changes the second one (`cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `cover_text`, `cover_look`, `photo`, `faces`, `art`, `cover_at`, `cover_keep`).
+
+The script draws the words again at the locked size, compares them, and refuses a cover that doesn't match. Run `check_covers([...])` on the finished files.
 
 ## 8. Photos
 
