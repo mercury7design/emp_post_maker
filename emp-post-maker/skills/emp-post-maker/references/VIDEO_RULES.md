@@ -74,7 +74,7 @@ Count up, roll like an odometer, or fill in 8 hearts, one per week. A giant numb
 - Never build another logo ending for a talking video, and never change the outro's colors, speed or sound.
 - Music under the voice stops within 0.35 seconds of the outro starting, because the notes clash with it.
 - No logo earlier in the video.
-- **Color comes before the outro.** Footage of people gets a color grade: calm, deep green leaves, warm natural skin, soft light on the person and a slightly darker background. Captions, brand orange and the outro keep their exact colors. Theo grades it and approves stills before a finished video is exported. The post maker leaves color alone.
+- **Color comes before the outro.** Footage of people gets a color grade: natural, bright, airy and professional. Skin looks like skin, and the picture is never darker than the original. Captions, brand orange and the outro keep their exact colors. Theo grades it and approves stills before a finished video is exported. The post maker leaves color alone.
 
 ## Logo, button and extras
 

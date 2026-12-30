@@ -108,8 +108,8 @@ Everything you make for Instagram comes with **two covers to pick from**: videos
 
 **People**
 
-- **Always pick the most flattering still of the person.** Eyes open, a real smile or a relaxed closed mouth, looking at the camera, sharp, good light. For a video, look through `cover_moments(video, 'moments.jpg')`, then look closer around the best two with `start` and `end`. If you wouldn't post it of yourself, keep looking.
-- **Never a face caught mid-word,** mid-blink or mid-chew.
+- **Always pick the most flattering still of the person.** A real smile or a relaxed mouth, eyes open and looking at the camera, a sharp face, even light, and the whole face and hair in the grid view. For a video, look through `cover_moments(video, 'moments.jpg')`, then look closer around the best two with `start` and `end`. The best smiles often come just before or after someone speaks, so look through the original footage when you have it. One great frame beats two okay ones: use it on both covers.
+- **Never a face caught mid-word,** mid-blink, squinting, with lips pressed or bitten, turned away, or with hard stripes of sun across it.
 - Close up or farther away are both fine, as long as the whole face shows. A close-up may have less than half a face-height of space.
 - No captions in the picture. `cover_keep=.75` uses only the top 75% of the frame.
 
