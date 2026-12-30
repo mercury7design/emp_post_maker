@@ -19,7 +19,7 @@ Read `references/BRAND_RULES.md` before the first post in a chat, and `reference
 import sys
 sys.path.insert(0, '${CLAUDE_SKILL_DIR}/scripts')
 from emp_post import make, fits, face_proof, extend_prep, extend_finish, BrandRuleError
-from emp_video import make_video, VIDEOS, SETS, FIGURES
+from emp_video import make_video, cover, check_covers, VIDEOS, SETS, FIGURES
 ```
 
 If that path doesn't resolve, use the `scripts` folder next to this file. Save finished files where she can download them.
@@ -30,10 +30,10 @@ If that path doesn't resolve, use the `scripts` folder next to this file. Save f
 2. Write the words in EMP's voice (section 2): a Title Case headline, one or two accent phrases from it, and a caption of 1 or 2 lines with the hashtags. Use only facts from BRAND_RULES.md or from her. Use as few words on the post as possible.
 3. For any photo, list every face as a box, forehead to chin, in fractions of the photo: `faces=[[l,t,r,b],...]`, or `[]` if there are no people. Check them with `face_proof()` and look at it.
 4. Build it with `make_video({...}, 'name.mp4')` or `make({...}, 'name.png')`, and read the notes.
-5. Look at the result before she does. For a video, open the `-check.jpg` sheet saved next to it. Check that every face is whole, nothing covers a face, no text touches a figure or the logo, and the spelling is right. Fix it and build again if anything is off.
-6. Give her the file with the caption under it in a code block, and ask if she wants changes.
+5. Look at the result before she does. For a video, open the `-check.jpg` sheet and the `-cover.png` saved next to it, and run `check_covers()` on the cover. If the cover words are too long, shorten them with `cover_headline`. Never resize them. Check that every face is whole, nothing covers a face, no text touches a figure or the logo, and the spelling is right. Fix it and build again if anything is off.
+6. Give her the file, and for a video its cover too, with the caption under it in a code block, and ask if she wants changes.
 
-She posts the MP4. Make a GIF only for a text message or an email. Videos are silent unless she gives you a music file, so tell her she can add a song in Instagram.
+She posts the MP4 and adds the cover in Instagram under Edit cover. Make a GIF only for a text message or an email. Videos are silent unless she gives you a music file, so tell her she can add a song in Instagram.
 
 ## Always
 

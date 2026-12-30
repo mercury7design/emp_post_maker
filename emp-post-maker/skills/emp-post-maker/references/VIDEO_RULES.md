@@ -73,6 +73,16 @@ Count up, roll like an odometer, or fill in 8 hearts, one per week. A giant numb
 
 Loops run 2 to 4 seconds before they repeat. Several figures or slides run as long as they need to be read. Music may be built in when there is a file the school has the right to use. Without one the video is silent, and Mrs. Q adds a song in Instagram.
 
+## Covers
+
+Every video comes with a cover for the Instagram grid, saved next to it as `<name>-cover.png`. The grid shows tall 3:4 tiles.
+
+- **One type size, always 128px,** in the same font, starting in the same spot. It never shrinks. If the words don't fit in 3 lines, shorten them with `cover_headline`, usually 2 to 5 words.
+- The type is checked before the video is made and measured again on the finished cover. A cover that fails is refused.
+- The words and the picture stay inside the middle 1080 x 1440 of the 1080 x 1920 file, because the grid cuts off the rest.
+- A cover has a headline and one picture. No supporting line, button or logo. The profile picture sits right above the grid.
+- It uses the video's colors and finished art, never a half-drawn frame. Vary `bg` from one video to the next so neighbors on the grid differ.
+
 ## What to pass to `make_video()`
 
 `format` is feed (4:5, the default), square, or story (9:16, also Reels and TikTok). `bg` is coral, teal, navy, ink, cream, sand, white or mint.
@@ -91,4 +101,4 @@ Loops run 2 to 4 seconds before they repeat. Several figures or slides run as lo
 | `logo` | An opener or closer | `bg`, `style` (beat, build) |
 | `ready` | Theo's finished loops, no words needed | `name` (logo-heart, elite-rows, heart-wave, stethoscope, earring) |
 
-`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`.
+`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the cover `cover_headline`, `cover_accent`, `cover_bg` and `cover_figure`. `clips` also takes `cover_at` (seconds). `cover(spec, 'name.png')` makes a cover alone, and `check_covers([...])` checks finished ones.
