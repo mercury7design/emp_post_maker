@@ -11,7 +11,7 @@ it as <name>-check.jpg, and the still cover for the Instagram grid as <name>-cov
 """
 import os, re, math, random, shutil, subprocess
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 import emp_post as ep
 from emp_post import BrandRuleError, Style, _Lab, hexrgb, heart, make, no_emoji, has_emoji, B_
 
@@ -909,16 +909,29 @@ def _probe(path):
     return dict(w=int(size[-1][0]), h=int(size[-1][1]), fps=fps, start=t[0], length=t[-1] - t[0] + (t[-1] - t[0]) / (len(t) - 1), sound=bool(re.search(r'Stream #0.*Audio:', log.split('Output #0')[0])))
 
 
-def add_outro(video, out, old_end=None):
+def add_outro(video, out, old_end=None, **look):
     """Puts the logo outro on a finished video of any shape. old_end: the second its old logo ending starts, which is cut off.
-    Without it, the outro follows the last frame. Returns (path, notes)."""
+    Without it, the outro follows the last frame. Also saves two covers: pass cover_headline, cover_at, faces and any other
+    cover option. Returns (path, notes)."""
+    bad = [k for k in look if k not in COVER_KEYS + ('cover_2',)]
+    if bad:
+        raise BrandRuleError(f'add_outro does not take {bad[0]}.')
+    return _outro(video, out, old_end, look)
+
+
+def _outro(video, out, old_end=None, look=None):
+    """add_outro without the covers when look is None: a talk video has already made its own."""
     if os.path.abspath(video) == os.path.abspath(out):
         raise BrandRuleError('Save the new video under another name, so the original stays safe.')
     q = _probe(video); W, H, fps = q['w'] // 2 * 2, q['h'] // 2 * 2, q['fps']
     if old_end is not None and not 1 <= float(old_end) <= q['length']:
         raise BrandRuleError(f'old_end is the second the old logo starts, between 1 and {q["length"]:.1f}.')
     n = int(round((float(old_end) if old_end is not None else q['length']) * fps)); cut = n / fps; end = cut + OUTRO_LEN
-    z = min(W / 1080, H / 1000); w, h = round(1080 * z / 2) * 2, round(1920 * z / 2) * 2; ink = '0x' + ep.C['ink'].lstrip('#')
+    z = min(W / 1080, H / 1000); w, h = round(1080 * z / 2) * 2, round(1920 * z / 2) * 2
+    cn = [] if look is None else covers(dict(look, video='talk', clips=[video], clip_end=cut), os.path.splitext(out)[0])[1]  # first, so words that are too long stop everything
+    if look is not None and not look.get('cover_headline'):
+        cn.append('The covers have no words. Pass cover_headline, 1 to 4 words, so people know what the video is about.')
+    ink = '0x' + ep.C['ink'].lstrip('#')
     logo = f'scale={w}:{h}:flags=lanczos:in_color_matrix=bt709,format=gbrp,crop={min(w, W)}:{min(h, H)},pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color={ink},{TO709}'
     # what plays under the old ending fades out fast, because the notes clash with music. A voice is never faded before the cut
     voice = (f'[0:a]asetpts=PTS-{q["start"]}/TB,aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,'
@@ -930,7 +943,7 @@ def add_outro(video, out, old_end=None):
           f'[1:a]aresample=48000,volume=-2dB,adelay={round(cut * 1000)}:all=1,apad=whole_dur={end:.4f}[n];'
           f'[m][n]amix=2:normalize=0:duration=first,alimiter=limit=.87:level=0,atrim=end={end:.4f}[s]',
           '-map', '[v]', '-map', '[s]', '-r', str(fps), '-crf', '16'] + H264 + [out])
-    return out, [f'Ends on the logo outro. {end:.1f} seconds, {W} x {H}.']
+    return out, cn + [f'Ends on the logo outro. {end:.1f} seconds, {W} x {H}.']
 
 
 def _talk(s, out, notes):
@@ -967,7 +980,7 @@ def _talk(s, out, notes):
             g[2 * k - 2] = g[2 * k - 2].replace('[0:v]trim', f'[z{k}]trim')
     g.append(''.join(f'[v{k}][a{k}]' for k in range(1, len(P) + 1)) + f'concat=n={len(P)}:v=1:a=1[v][a]')
     try:
-        _run(cmd + ['-filter_complex', ';'.join(g), '-map', '[v]', '-map', '[a]', '-r', '30', '-crf', '12'] + H264 + [body]); r = add_outro(body, out)
+        _run(cmd + ['-filter_complex', ';'.join(g), '-map', '[v]', '-map', '[a]', '-r', '30', '-crf', '12'] + H264 + [body]); r = _outro(body, out)
     finally:
         for x in (back, body):
             if os.path.exists(x):
@@ -995,7 +1008,7 @@ COVER_TOP = GRID[0] + 64      # the words always start here, 72px from the left
 def _cover_words(s, kind):
     """The words on the cover and their accent, from cover_headline or from the post itself."""
     if s.get('cover_headline'):
-        t = s['cover_headline']; a = s.get('cover_accent') or s.get('accent') or []; a = [a] if isinstance(a, str) else list(a)
+        t = s['cover_headline']; a = s.get('accent') or []; a = [a] if isinstance(a, str) else list(a)
         return no_emoji(t, True), [x for x in a if x and x.lower() in t.lower()]
     src = (s.get('slides') or [{}])[0] if kind == 'slides' else s; t = src.get('headline') or ''; a = src.get('accent') or []
     a = [a] if isinstance(a, str) else list(a)
@@ -1018,6 +1031,67 @@ def _cover_type(text, accents):
     return st, ep.balanced(words, st, W) if words else []
 
 
+def _cover_bg(s, kind):
+    bg = s.get('cover_bg') or s.get('bg') or (s.get('bgs') or [None])[0] or \
+        {'figures': 'coral', 'ad': 'coral', 'post': 'coral', 'talk': 'ink', 'hearts': {'spin': 'navy', 'weeks': 'navy', 'hands': 'cream'}.get(s.get('style'), 'coral')}.get(kind, 'navy')
+    bg = bg if isinstance(bg, str) else bg[0]
+    return 'navy' if bg == 'photo' else bg
+
+
+def _moment(s, k):
+    """The clip and the second that cover k shows: cover_at, or a moment inside the clips rather than their first frame."""
+    P = [s['clips']] if isinstance(s['clips'], str) else list(s['clips'])
+    if s.get('cover_at') is not None:
+        return s.get('cover_clip') or P[0], float(s['cover_at'])
+    p = P[0] if k == 1 else P[-1]
+    return p, (s.get('clip_end') or _probe(p)['length']) * (.25 if k == 1 else .65)
+
+
+COVER_KEYS = ('cover_headline', 'cover_accent', 'cover_bg', 'cover_figure', 'cover_at', 'cover_clip', 'faces', 'photo', 'art', 'logo_only')
+
+
+def _second(spec):
+    """The same post as a clearly different cover: another color, all-white words and another picture. cover_2={...} changes any of it."""
+    s = dict(spec); kind = s.get('video') or ('logo' if s.get('logo_only') else 'post'); own = s.pop('cover_2', None) or {}
+    bad = [k for k in own if k not in COVER_KEYS]
+    if bad:
+        raise BrandRuleError(f'cover_2 takes {", ".join(COVER_KEYS)}. It does not take {bad[0]}.')
+    if kind == 'ready':
+        return dict(logo_only=True, video='logo', bg=own.get('cover_bg') or ('navy' if s.get('name') == 'heart-wave' else 'coral'))
+    s['cover_bg'] = {'coral': 'navy', 'navy': 'coral', 'ink': 'coral', 'teal': 'navy'}.get(_cover_bg(s, kind), 'teal'); s['cover_accent'] = []
+    first = s.get('cover_figure') or s.get('figure') or (s.get('figures') if isinstance(s.get('figures'), str) else (s.get('figures') or [None])[0])
+    if kind in ('clips', 'talk') and not first:
+        if s.get('faces') and s.get('cover_at') is None:
+            raise BrandRuleError('Pass cover_at too: the second in the clip that the face boxes were drawn on.')
+        if not s.get('faces') and 'cover_at' not in own:  # face boxes belong to one frame, so with them the same frame is used again
+            s['cover_clip'], s['cover_at'] = _moment(dict(s, cover_at=None), 2)
+        if 'cover_at' in own:
+            s.pop('faces', None)
+    elif s.get('photo') or kind == 'slides' and (s.get('slides') or [{}])[0].get('photo'):
+        pass  # the same photo on another color
+    else:  # the post's other silhouette when it has one, otherwise hearts, so there are never more than two
+        F = s.get('figures') or (['duo'] if kind == 'ad' else ['jump'] if kind == 'figures' else []); F = [F] if isinstance(F, str) else list(F)
+        now = first or (F[0] if F else None); more = [f for f in F if f != now]; s.pop('figure', None)
+        s['cover_figure'] = more[0] if more else False
+        if not more:
+            s['art'] = 'heartbeat' if not now and s.get('art') in (None, 'heart') and not (kind == 'heartbeat' or kind == 'hearts' and s.get('style') in ('weeks', 'hands', 'float')) else 'heart'
+    if own.get('art') or own.get('photo'):
+        s['cover_figure'] = False
+    return {**s, **own}
+
+
+def covers(spec, stem):
+    """Two covers to pick from, saved as <stem>-cover-1.png and <stem>-cover-2.png. Returns ([paths], notes)."""
+    a = {k: v for k, v in spec.items() if k != 'cover_2'}; P = [f'{stem}-cover-{k}.png' for k in (1, 2)]
+    n = cover(a, P[0])[1]
+    try:
+        m = cover(_second(spec), P[1])[1]
+    except BrandRuleError:
+        os.remove(P[0]); raise
+    check_covers(P)
+    return P, list(dict.fromkeys(n + m)) + [f'Two covers to pick from: {P[0]} and {P[1]}']
+
+
 def cover(spec, out='cover.png'):
     """What the grid shows for a video (1080 x 1920), or the first picture of a still post (1080 x 1350, when spec has no
     'video'). One headline at one fixed size over one picture, and nothing else. Or the big logo alone: {'logo_only': True}."""
@@ -1036,31 +1110,34 @@ def cover(spec, out='cover.png'):
     if kind == 'ready':
         a = np.asarray(Image.open(os.path.join(ep.HERE, 'ready', _pick(s, 'name', tuple(READY), 'ready-made loop') + '-cover.png')).convert('RGB'))
         Image.fromarray(a).save(out); return out, ['The cover has no words, like the loop.']
-    bg = s.get('cover_bg') or s.get('bg') or (s.get('bgs') or [None])[0] or \
-        {'figures': 'coral', 'ad': 'coral', 'post': 'coral', 'talk': 'ink', 'hearts': {'spin': 'navy', 'weeks': 'navy', 'hands': 'cream'}.get(s.get('style'), 'coral')}.get(kind, 'navy')
-    bg = bg if isinstance(bg, str) else bg[0]
-    bg = 'navy' if bg == 'photo' else bg; tc, ac, hc, fc, gc, _ = _set(bg)
+    if s.get('art') and s['art'] not in ('heart', 'heartbeat', 'weeks'):
+        raise BrandRuleError('The art on a cover is heart, heartbeat or weeks.')
+    bg = _cover_bg(s, kind); tc, ac, hc, fc, gc, _ = _set(bg)
     if kind == 'logo':
         return finish(_solid(bg, W, H, 960)[0], 0)
-    text, acc = _cover_words(s, kind); st, lines = _cover_type(text, acc)
+    text, acc = _cover_words(s, kind)
+    if s.get('cover_accent') is not None or bg in ('coral', 'teal'):  # all white is the look there. cover_accent=[] makes any cover one color
+        acc = s.get('cover_accent') or []; acc = [acc] if isinstance(acc, str) else list(acc)
+    st, lines = _cover_type(text, acc)
     if still and not text:
         raise BrandRuleError('A cover needs a headline of 1 to 4 words, or logo_only=True for the big logo alone.')
     if any(s.get(k) for k in ('sub', 'button', 'items', 'body')):
         notes.append('The cover shows only the headline. The rest goes in the video, on the next slide or in the caption.')
     L = _Lab('cover', {}, W, H, bg); photo = s.get('photo') or ((s.get('slides') or [{}])[0].get('photo') if kind == 'slides' else None)
     faces = s.get('faces') if s.get('photo') else (s.get('slides') or [{}])[0].get('faces')
-    fig = s.get('cover_figure') or s.get('figure') or ((s['figures'] if isinstance(s.get('figures'), str) else (s.get('figures') or ['duo' if kind == 'ad' else 'jump'])[0]) if kind in ('figures', 'ad') else
+    fig = None if s.get('cover_figure') is False else s.get('cover_figure') or s.get('figure') or ((s['figures'] if isinstance(s.get('figures'), str) else (s.get('figures') or ['duo' if kind == 'ad' else 'jump'])[0]) if kind in ('figures', 'ad') else
                                     'heart-hands' if kind == 'hearts' and s.get('style') in ('hands', 'float') else None)
     end = int(COVER_TOP + len(lines) * st.line_h()); top = end + 36 if text else GRID[0] + 64; ph = GRID[1] - top; done = False
     if photo and not fig:
         try:  # the photo sits under the words, so nothing ever covers a face
             im, _, n = ep.place_photo(photo, W, ph, faces); L.post.alpha_composite(im.convert('RGBA'), (0, top)); done = True
-        except BrandRuleError:
-            pass
-        if not done:
-            notes.append('The photo has no crop that keeps every face whole on the cover, so the cover uses the brand heart.')
+        except BrandRuleError:  # no crop leaves every face its room, so the whole photo is shown
+            im = ImageOps.exif_transpose(Image.open(photo)).convert('RGB'); z = min(W / im.width, ph / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
+            L.post.alpha_composite(im.convert('RGBA'), ((W - im.width) // 2, top + (ph - im.height) // 2)); done = True
+            notes.append('No crop keeps every face whole on the cover, so it shows the whole photo.')
     elif kind in ('clips', 'talk') and not fig:
-        r = subprocess.run([_ffmpeg(), '-v', 'error', '-ss', str(s.get('cover_at') or 0), '-i', s['clips'] if isinstance(s['clips'], str) else s['clips'][0], '-frames:v', '1',
+        clip, at = _moment(s, 1)
+        r = subprocess.run([_ffmpeg(), '-v', 'error', '-ss', f'{at:.3f}', '-i', clip, '-frames:v', '1',
                             '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
         if r.stdout:
             import io
@@ -1073,10 +1150,11 @@ def cover(spec, out='cover.png'):
                 im = big
             else:
                 z = min(W / im.width, ph / im.height); im = im.resize((round(im.width * z), round(im.height * z)), Image.LANCZOS)
-                notes.append('The cover shows the whole first clip, small. Pass cover_at=seconds for a good moment and faces=[...] for that frame, and the person fills it.')
+                notes.append('The cover shows the whole frame, small. Pass cover_at=seconds for a good moment and faces=[...] for that frame, and the person fills it.')
             L.post.alpha_composite(im.convert('RGBA'), ((W - im.width) // 2, top + (ph - im.height) // 2)); done = True
     if fig:
         m = _mask(fig); how = FIGURES[fig]
+        m = m.crop((0, 0, m.width, int(m.height * .88))) if fig == 'syringe' else m.crop((0, -int(m.height * .07), m.width, m.height)) if fig == 'jump' else m  # hides the cut sleeve, and air under the words
         if how == 'whole':
             k = min((COVER[0] - 144) / m.width, (ph - 50) / m.height); y = GRID[1] - 50 - k * m.height
         else:  # runs off the bottom of the whole cover, so the grid crop cannot leave a gap under it
@@ -1084,16 +1162,16 @@ def cover(spec, out='cover.png'):
         r, g = _place(m, W, H, k, (W - k * m.width) / 2, y); a = _arr(L.post).astype(np.float32)
         L.post = Image.fromarray(_u8(_on(_on(a, r, _rgb(fc)), g, _rgb(gc)))).convert('RGBA'); done = True
     mid = top + ph / 2 - 20
-    if not done and (kind == 'heartbeat' or s.get('art') == 'heartbeat'):
+    if not done and (kind == 'heartbeat' and not s.get('art') or s.get('art') == 'heartbeat'):
         hw = 190; hx = W - x0 - hw / 2; e = hx - hw / 2 - 28; u = 290
         lm = _line_mask([(-20, mid)] + _beat_at(W * .14, mid, u) + _beat_at(W * .47, mid, u) + [(e, mid)], W, H, 18)
         L.post = Image.fromarray(_u8(_on(_arr(L.post).astype(np.float32), lm, _rgb(hc)))).convert('RGBA'); h = heart(hw, hc)
         L.post.alpha_composite(h, (int(hx - hw / 2), int(mid - h.height / 2)))
-    elif not done and kind == 'hearts' and s.get('style') == 'grid' and not text:
+    elif not done and kind == 'hearts' and s.get('style') == 'grid' and not text and not s.get('art'):
         h = heart(137, hc)  # rows centered on what the grid shows, so no row is sliced
         for j in range(45):
             L.post.alpha_composite(h, (int(50 + (j % 5 + .5) * 196 - 68), int(960 + (j // 5 - 4) * 196 - h.height / 2)))
-    elif not done and (kind == 'hearts' and s.get('style') == 'weeks' or s.get('art') == 'weeks'):
+    elif not done and (kind == 'hearts' and s.get('style') == 'weeks' and not s.get('art') or s.get('art') == 'weeks'):
         h = heart(176, hc)
         for j in range(8):
             L.post.alpha_composite(h, (int(x0 + 234 * (j % 4 + .5) - 88), int(mid - 234 + 234 * (j // 4 + .5) - h.height / 2)))
@@ -1109,20 +1187,19 @@ def cover(spec, out='cover.png'):
 
 
 def post(first, slides=(), out='post.png'):
-    """A still Instagram post: the cover, then any slides with details (4:5 make() specs). Returns (paths, notes)."""
+    """A still Instagram post: two covers to pick from, then any slides with details (4:5 make() specs). Returns (paths, notes)."""
     stem = os.path.splitext(out)[0]
     if first.get('video'):
         raise BrandRuleError('post() makes still posts. Use make_video() for a video.')
     if len(slides) > 19:
         raise BrandRuleError('Instagram takes 20 pictures in one post.')
-    path = f'{stem}-1.png' if slides else f'{stem}.png'
-    paths, notes = [path], list(cover(first, path)[1])
+    paths, notes = covers(first, stem)
     for k, q in enumerate(slides):
         im, n = make(q, None); notes += n
         if im.size != POST:
             raise BrandRuleError('Every slide in a post is 4:5. Pick a 1080 x 1350 layout.')
         p = f'{stem}-{k + 2}.png'; im.save(p); paths.append(p)
-    check_covers(paths[:1]); return paths, notes
+    return paths, notes
 
 
 def _check_cover(txt, lines, x0):
@@ -1161,12 +1238,12 @@ def make_video(spec, out='loop.mp4'):
     kind = spec.get('video')
     if kind == 'ready':
         name = _pick(spec, 'name', tuple(READY), 'ready-made loop'); out = os.path.splitext(out)[0] + '.mp4'
-        shutil.copyfile(os.path.join(ep.HERE, 'ready', name + '.mp4'), out); c, _ = cover(spec, os.path.splitext(out)[0] + '-cover.png')
-        return out, [f'{READY[name]}. 1080 x 1350, silent.', f'Grid cover: {c}']
+        shutil.copyfile(os.path.join(ep.HERE, 'ready', name + '.mp4'), out); _, cn = covers(spec, os.path.splitext(out)[0])
+        return out, [f'{READY[name]}. 1080 x 1350, silent.'] + cn
     if kind not in VIDEOS and kind != 'talk':
         raise BrandRuleError(f'Unknown video "{kind}". Use one of: {", ".join(VIDEOS)}, talk, ready.')
     notes = []; s = _clean(ep.friendly(spec), notes); _two(s, kind)
-    c, cn = cover(s, os.path.splitext(out)[0] + '-cover.png')  # first, so words that break the cover size stop everything
+    _, cn = covers(s, os.path.splitext(out)[0])  # first, so words that break the cover size stop everything
     if kind == 'talk':
         out = os.path.splitext(out)[0] + '.mp4'; _, tn = _talk(s, out, notes); q = _probe(out); sheet = None
         for k in range(6):  # five moments, then the logo it ends on
@@ -1174,8 +1251,8 @@ def make_video(spec, out='loop.mp4'):
             im = Image.open(out[:-4] + '-f.png').convert('RGB'); im = im.resize((300, round(300 * im.height / im.width)), Image.LANCZOS)
             sheet = sheet or Image.new('RGB', (1800, im.height)); sheet.paste(im, (k * 300, 0))
         os.remove(out[:-4] + '-f.png'); sheet.save(out[:-4] + '-check.jpg', quality=88)
-        return out, tn + cn + [f'Grid cover: {c}']
-    n, frame = VIDEOS[kind](s, notes); notes += cn + [f'Grid cover: {c}']
+        return out, tn + cn
+    n, frame = VIDEOS[kind](s, notes); notes += cn
     build = kind == 'words' and s.get('style') not in ('giant', 'swap', 'roll', 'blink', 'rows') or (kind, s.get('style')) in (('hearts', 'grid'), ('logo', 'build'))
     if build and not s.get('end_logo'):  # open on the finished frame, so the cover is never blank
         show = frame; frame = lambda i: show((i - 21) % n)

@@ -41,7 +41,7 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 | Mint | `#e9f4f3` | Light background |
 | White | `#ffffff` | Text on dark; light background |
 
-**Allowed:** a whole coral post with white text and ink accent words · white text on teal (accent ink or none; the logo on teal is the white one with the coral heart) · navy text on mint with a teal accent · navy on sand with a coral accent · white backgrounds · teal accent words on cream instead of coral · two accent phrases in one headline · a whole headline in coral on a light background · teal or ink photo gradient instead of navy.
+**Allowed:** all-white text on any dark color, coral, teal or photo, with no accent word (encouraged) · a whole coral post with white text and ink accent words · white text on teal (accent ink or none; the logo on teal is the white one with the coral heart) · navy text on mint with a teal accent · navy on sand with a coral accent · white backgrounds · teal accent words on cream instead of coral · two accent phrases in one headline · a whole headline in coral on a light background · teal or ink photo gradient instead of navy.
 
 **Never:**
 - **Coral (orange) text on teal or mint (green). No exceptions.** On teal the accent is ink or none; on mint it is teal. The coral button keeps its own pill.
@@ -95,14 +95,17 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 
 ## 7a. Covers: what the Instagram grid shows
 
-Every Instagram post opens with a cover, whether it's a video, a photo, a carousel or a single picture. `make_video()` saves one next to the video. `post()` makes one as the first picture. The script won't save a 4:5 layout on its own.
+Everything you make for Instagram comes with **two covers to pick from**, whether it's a video, a finished video with the outro added, a photo, a carousel or a single picture. `make_video()`, `add_outro()` and `post()` save them as `<name>-cover-1.png` and `<name>-cover-2.png`. She picks one. On a still post it's the first picture. The script won't save a 4:5 layout on its own.
+
+- **The two look clearly different:** another background color and another picture, or another moment of a video. `cover_2={...}` changes the second one (`cover_headline`, `cover_accent`, `cover_bg`, `cover_figure`, `photo`, `faces`, `art`, `cover_at`).
+- **All-white words are encouraged,** and they're the standard on coral, teal and every second cover. An accent word is optional: `cover_accent=['Here']` adds one, `cover_accent=[]` takes it off.
 
 - **One type size on every cover, always 176px,** in the same font, starting in the same spot. It never shrinks. If the words don't fit, use fewer.
 - **1 to 4 short words,** in 3 lines or fewer. "One Seat Left". "Rooting for You!"
 - **One block of text and one picture.** No supporting line, button, small print or second text. Details go in the video, on the next slide or in the caption.
 - **No logo, or the big logo alone** (`logo_only=True`). Never a small logo in a corner. Use the big logo cover about once every 9 posts.
 - The script draws the words again at the locked size, compares them, and refuses a cover that doesn't match. Run `check_covers([...])` on the finished files.
-- **One or two silhouettes per post, counting the cover.** Many posts need none: use a photo, the heart, the heartbeat line or the 8 hearts. Don't use the same silhouette or background as either of the last two posts.
+- **One or two silhouettes per post, counting the cover she uses.** Many posts need none: use a photo, the heart, the heartbeat line or the 8 hearts. Don't use the same silhouette or background as either of the last two posts.
 
 ## 8. Photos
 
@@ -183,7 +186,7 @@ filter: "brighten", "warm", "bw" (comma-separated)
 headline_size, sub_size: px, only to fix a fit problem
 ```
 
-`post(cover, slides, out)` builds an Instagram post. The cover takes `headline`, `accent`, `bg`, and one picture: `figure` (jump, duo, curly-hair, syringe, heart-hands), `photo` + `faces`, `art` (heartbeat, weeks), or nothing for the big heart. Slides are layouts from section 9, and you can leave them out.
+`post(cover, slides, out)` builds an Instagram post. The cover takes `headline`, `accent`, `bg`, and one picture: `figure` (jump, duo, curly-hair, syringe, heart-hands), `photo` + `faces`, `art` (heart, heartbeat, weeks), or nothing for the big heart. It returns both covers, then the slides. Slides are layouts from section 9, and you can leave them out.
 
 Helpers: `fits(spec)` (layouts that work for this photo), `face_proof`, `find_faces`, `extend_prep`, `extend_finish`.
 

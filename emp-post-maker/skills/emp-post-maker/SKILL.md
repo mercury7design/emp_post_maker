@@ -19,7 +19,7 @@ Read `references/BRAND_RULES.md` before the first post in a chat, and `reference
 import sys
 sys.path.insert(0, '${CLAUDE_SKILL_DIR}/scripts')
 from emp_post import make, fits, face_proof, extend_prep, extend_finish, BrandRuleError
-from emp_video import make_video, add_outro, post, cover, check_covers, VIDEOS, SETS, FIGURES
+from emp_video import make_video, add_outro, post, covers, check_covers, VIDEOS, SETS, FIGURES
 ```
 
 If that path doesn't resolve, use the `scripts` folder next to this file. Save finished files where she can download them.
@@ -29,12 +29,12 @@ If that path doesn't resolve, use the `scripts` folder next to this file. Save f
 1. Work out the message and pick a video from the table in VIDEO_RULES.md, or a still layout from section 9. Don't repeat the same one post after post.
 2. Write the words in EMP's voice (section 2): friendly and warm, like Mrs. Q talking to a friend. A Title Case headline, one or two accent phrases from it, and a caption of 1 or 2 lines with the hashtags. Use only facts from BRAND_RULES.md or from her. Use as few words on the post as possible.
 3. For any photo, list every face as a box, forehead to chin, in fractions of the photo: `faces=[[l,t,r,b],...]`, or `[]` if there are no people. Check them with `face_proof()` and look at it.
-4. For an ad, split her message into beats. "There's one seat left for the January 12 class" becomes `make_video({'video': 'ad', 'beats': ['One Seat Left', 'Join Us January 12', 'CCMA-Ready in 8 Weeks'], 'accent': ['One', 'January 12', '8 Weeks', 'for You'], 'headline': "This Seat's for You!", 'button': 'Reserve Your Seat!'}, 'one-seat-left.mp4')`. Otherwise build it with `make_video({...}, 'name.mp4')` or, for a still, `post({cover}, slides=[{...}], out='name.png')`, and read the notes. Every post opens with a cover: 1 to 4 words, one picture, one type size (section 7a). Use one or two silhouettes per post at most, and often none.
-   **If anyone talks in her video, it ends on the logo outro.** Use the `talk` video for new clips, or `add_outro('in.mp4', 'out.mp4')` for a video that's already finished. If you can't tell whether someone is talking, ask her.
-5. Look at the result before she does. For a video, open the `-check.jpg` sheet and the `-cover.png` saved next to it, and run `check_covers()` on the cover. If the cover words are too long, shorten them with `cover_headline`. Never resize them. Check that no line ends with one lonely word. Check that every face is whole, nothing covers a face, no text touches a figure or the logo, and the spelling is right. Fix it and build again if anything is off.
-6. Give her the file, and for a video its cover too, with the caption under it in a code block, and ask if she wants changes.
+4. For an ad, split her message into beats. "There's one seat left for the January 12 class" becomes `make_video({'video': 'ad', 'beats': ['One Seat Left', 'Join Us January 12', 'CCMA-Ready in 8 Weeks'], 'accent': ['One', 'January 12', '8 Weeks', 'for You'], 'headline': "This Seat's for You!", 'button': 'Reserve Your Seat!'}, 'one-seat-left.mp4')`. Otherwise build it with `make_video({...}, 'name.mp4')` or, for a still, `post({cover}, slides=[{...}], out='name.png')`, and read the notes. Everything comes with two covers to pick from: 1 to 4 words, one picture, one type size, and all-white words are encouraged (section 7a). Use one or two silhouettes per post at most, and often none.
+   **If anyone talks in her video, it ends on the logo outro.** Use the `talk` video for new clips, or `add_outro('in.mp4', 'out.mp4', cover_headline='Meet Mrs. Q')` for a video that's already finished. For its covers, look at a few frames and pass `cover_at` and `faces` for good moments. If you can't tell whether someone is talking, ask her.
+5. Look at the result before she does. For a video, open the `-check.jpg` sheet. For everything, open both covers (`-cover-1.png`, `-cover-2.png`) and run `check_covers()` on them. If the cover words are too long, shorten them with `cover_headline`. Never resize them. Check that no line ends with one lonely word. Check that every face is whole, nothing covers a face, no text touches a figure or the logo, and the spelling is right. Fix it and build again if anything is off.
+6. Give her the file and both covers, with the caption under them in a code block. Ask which cover she likes and if she wants changes. Never hand over a post or video without its two covers.
 
-She posts the MP4 and adds the cover in Instagram under Edit cover. Make a GIF only for a text message or an email. Videos are silent unless someone is talking or she gives you a music file, so tell her she can add a song in Instagram.
+She posts the MP4 and adds the cover she picked in Instagram under Edit cover. On a still post, that cover is the first picture. Make a GIF only for a text message or an email. Videos are silent unless someone is talking or she gives you a music file, so tell her she can add a song in Instagram.
 
 ## Always
 

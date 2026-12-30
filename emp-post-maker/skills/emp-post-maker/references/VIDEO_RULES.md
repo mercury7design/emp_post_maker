@@ -70,10 +70,11 @@ Count up, roll like an odometer, or fill in 8 hearts, one per week. A giant numb
 **Any video with a person talking ends on the logo outro. No exceptions.** The outro is "Line by line": the logo arrives one line at a time on ink, white words and coral heart, with rising notes, 2.4 seconds. Theo picked it on December 30, 2026.
 
 - New clips of someone talking: use the `talk` video. It keeps their voice, plays the clips at full length and adds the outro by itself.
-- A video that's already finished: `add_outro('in.mp4', 'out.mp4')`. If it ends on an old logo, pass `old_end`, the second where that logo starts, so it's replaced.
+- A video that's already finished: `add_outro('in.mp4', 'out.mp4', cover_headline='Meet Mrs. Q')`. It makes the two covers as well. If the video ends on an old logo, pass `old_end`, the second where that logo starts, so it's replaced.
 - Never build another logo ending for a talking video, and never change the outro's colors, speed or sound.
 - Music under the voice stops within 0.35 seconds of the outro starting, because the notes clash with it.
 - No logo earlier in the video.
+- **Color comes before the outro.** Footage of people gets a color grade: calm, deep green leaves, warm natural skin, soft light on the person and a slightly darker background. Captions, brand orange and the outro keep their exact colors. Theo grades it and approves stills before a finished video is exported. The post maker leaves color alone.
 
 ## Logo, button and extras
 
@@ -89,7 +90,9 @@ Loops run 2 to 4 seconds before they repeat. Several figures or slides run as lo
 
 ## Covers
 
-Every video comes with a cover for the Instagram grid, saved next to it as `<name>-cover.png`. The cover rules are in BRAND_RULES.md section 7a, and they're the same for every post. If the headline has more than 4 words, pass a shorter `cover_headline`. The cover uses finished art, never a half-drawn frame.
+Every video comes with two covers to pick from, saved next to it as `<name>-cover-1.png` and `<name>-cover-2.png`. The cover rules are in BRAND_RULES.md section 7a, and they're the same for every post. If the headline has more than 4 words, pass a shorter `cover_headline`. Covers use finished art, never a half-drawn frame.
+
+For real footage, pick the moment: `cover_at` (seconds) with `faces` for that frame, so the person fills the cover. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`. Eyes open, mouth relaxed, no captions in the picture.
 
 ## What to pass to `make_video()`
 
@@ -111,4 +114,4 @@ Every video comes with a cover for the Instagram grid, saved next to it as `<nam
 | `logo` | An opener or closer | `bg`, `style` (beat, build) |
 | `ready` | Theo's finished loops, no words needed | `name` (logo-heart, elite-rows, heart-wave, stethoscope, earring) |
 
-`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the cover `cover_headline`, `cover_accent`, `cover_bg` and `cover_figure`. `clips` and `talk` also take `cover_at` (seconds). `cover(spec, 'name.png')` makes a cover alone, and `check_covers([...])` checks finished ones.
+`figures` and `words` also take `confetti=True`. Any video takes `music='song.mp3'`, and for the covers `cover_headline`, `cover_accent`, `cover_bg`, `cover_figure` and `cover_2`. `clips` and `talk` also take `cover_at` (seconds). `covers(spec, 'name')` makes the two covers alone, and `check_covers([...])` checks finished ones.
