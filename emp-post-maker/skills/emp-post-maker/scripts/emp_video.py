@@ -1,14 +1,15 @@
 """
-EMP video maker: short, silent, seamless loops that follow the same brand rules as emp_post.py.
+EMP video maker: short, seamless loops that follow the same brand rules as emp_post.py. Theo judged every kind of movement
+one by one (VIDEO_RULES.md). Only the ones marked allowed exist here.
 
     from emp_video import make_video, VIDEOS
-    path, notes = make_video({'video': 'dance', 'headline': 'Your New Career Starts in 8 Weeks!', 'accent': '8 Weeks'},
+    path, notes = make_video({'video': 'figures', 'headline': 'Your New Career Starts in 8 Weeks!', 'accent': '8 Weeks'},
                              '/mnt/data/loop.mp4')
 
 Name the file .mp4 (Instagram, Facebook, TikTok) or .gif (texts, email). A check sheet with six frames is saved next to
 it as <name>-check.jpg. A broken brand rule raises BrandRuleError with the rule in plain words.
 """
-import os, re, math, shutil, subprocess
+import os, re, math, random, shutil, subprocess
 import numpy as np
 from PIL import Image, ImageDraw
 import emp_post as ep
@@ -30,16 +31,18 @@ SETS = {
     'mint':  ('navy', 'teal', 'teal', 'navy', 'teal', 'mint'),
 }
 
-# figure: how it sits. width (share of the frame), move. 'free' figures stand whole in the frame; the rest run off the edges
-FIGURES = {
-    'jump':       dict(free=True, move='jump'),
-    'duo':        dict(free=True, move='sway'),
-    'curly-hair': dict(w=.92, move='sway'),
-    'afro-puffs': dict(w=1.06, move='sway'),
-    'braids':     dict(w=1.16, move='sway'),
-    'syringe':    dict(w=.92, move='nod'),
-    'listening':  dict(w=1.08, move='nod', side='right'),
-    'heart-hands': dict(w=1.12, move='beat'),
+# A figure stands whole in the frame, or is a portrait that runs off the bottom only. It never touches the sides.
+# The hands are the one exception: their arms come in from the edges.
+FIGURES = {'jump': 'whole', 'duo': 'whole', 'curly-hair': 'portrait', 'syringe': 'portrait', 'heart-hands': 'hands'}
+GAP = 48  # the least room between a figure and the side of the frame
+
+BANNED = {
+    'sway': 'Figures never sway.', 'bounce': 'Figures never squash, stretch or bounce.', 'squash': 'Figures never squash, stretch or bounce.',
+    'stretch': 'Figures never squash, stretch or bounce.', 'flip': 'Figures never flip.', 'snap': 'Figures never snap between poses.',
+    'punch': 'Videos never cut closer and closer.', 'draw': 'An instrument never draws itself on.', 'bars': 'Color bars are not allowed.',
+    'fade-in': 'Words never fade in.', 'pop': 'Words never bounce in.', 'bar': 'No color bar sweeps in behind the words.',
+    'pan': 'A photo never drifts sideways.', 'crossfade': 'Photos never fade into each other.', 'shake': 'The frame never shakes.',
+    'grain': 'No paper texture.',
 }
 
 
@@ -48,6 +51,13 @@ def _set(bg):
     if bg not in SETS:
         raise BrandRuleError(f'"{bg}" is not a video background. Use one of: {", ".join(SETS)}.')
     return SETS[bg]
+
+
+def _pick(s, key, ok, what):
+    v = s.get(key) or ok[0]
+    if v not in ok:
+        raise BrandRuleError((BANNED.get(v, f'"{v}" is not an allowed {what}.')) + f' Use one of: {", ".join(ok)}.')
+    return v
 
 
 def _size(s, default='feed'):
@@ -78,96 +88,247 @@ def _logo(version, width):
     return ep._logo(dict(logo_version=version, logo_width=width, logo='bare', card_border=False, card_shadow=False))[0]
 
 
-def _mask(name):
-    if name not in FIGURES:
-        raise BrandRuleError(f'Unknown figure "{name}". Use one of: {", ".join(FIGURES)}. Never draw a new one.')
-    return Image.open(os.path.join(ep.HERE, 'figures', name + '.png')).convert('RGB')
+def _rgb(c):
+    return np.array(hexrgb(c)[:3], np.float32)
+
+
+def _arr(im):
+    return np.asarray(im.convert('RGB'))
+
+
+def _on(base, a, col):
+    """Paint a color over a frame through a 0..1 mask."""
+    return base * (1 - a) + col * a
+
+
+def _u8(a):
+    return np.clip(a + .5, 0, 255).astype(np.uint8)
 
 
 def _pump(p):
     """One heartbeat (lub-dub) over p = 0..1. 0 at rest, 1 at the top of the beat."""
-    return math.exp(-((p - .16) / .055) ** 2) + .55 * math.exp(-((p - .38) / .06) ** 2)
+    return min(1, math.exp(-((p - .16) / .055) ** 2) + .55 * math.exp(-((p - .38) / .06) ** 2))
 
 
-# ---------- the videos: each returns (frame count, function that draws frame i) ----------
-def _dance(s, notes):
-    """Silhouettes moving on flat color. The color and the figure change on the beat."""
-    f, (W, H) = _size(s)
-    top, bottom = SAFE[f]
-    figs = s.get('figures') or ['jump', 'curly-hair', 'duo', 'afro-puffs']
-    bgs = s.get('bgs') or ['coral', 'teal', 'navy', 'cream']
-    figs = [figs] if isinstance(figs, str) else list(figs); bgs = [bgs] if isinstance(bgs, str) else list(bgs)
-    n = max(len(figs), len(bgs))
-    if n > 8:
-        raise BrandRuleError('At most 8 figures or colors in one loop.')
-    if n == 1:
-        n = 2
-    shots, cache = [], {}
+def _out(p):
+    return 1 - (1 - min(1, max(0, p))) ** 3
+
+
+def _sine(p):
+    return .5 - .5 * math.cos(math.pi * min(1, max(0, p)))
+
+
+def _solid(name, W, H, logo_w=720):
+    """The logo alone, for the last beat of a video."""
+    im = Image.new('RGBA', (W, H), hexrgb(name)); lg = _logo(_set(name)[5], logo_w)
+    im.alpha_composite(lg, ((W - lg.width) // 2, (H - lg.height) // 2)); return im, lg
+
+
+def _end_scene(bg, W, H):
+    """The logo builds one line at a time, then holds."""
+    im, lg = _solid(bg, W, H); x, y = (W - lg.width) // 2, (H - lg.height) // 2
+    full, flat = _arr(im), _arr(Image.new('RGB', (W, H), hexrgb(bg)[:3]))
+    cuts = [y + int(lg.height * q) for q in (.365, .665, 1)] ; fr = []
+    for c in cuts:
+        a = flat.copy(); a[:c + (1 if c == cuts[-1] else 0)] = full[:c + (1 if c == cuts[-1] else 0)]; fr.append(a)
+    return dict(dur=2.0, draw=lambda t: fr[min(2, max(0, int(t / .22)))], bg=bg)
+
+
+def _heart_open(W, H, p):
+    """The brand heart, opening from the middle until it covers the frame. 0..1 mask."""
+    w = max(1.0, 3.35 * max(W, H) * _sine(p))
+    # grow from a point deep inside the heart, so the notch at the top clears the frame too
+    x, y = W / 2 - w * .49, H / 2 - w * .951 * .52
+    m = Image.new('L', (W, H), 0); ImageDraw.Draw(m).polygon(ep.heart_poly(x, y, w), fill=255)
+    return np.asarray(m).astype(np.float32)[..., None] / 255
+
+
+OPENS = ('coral', 'teal', 'cream', 'sand', 'white', 'mint')  # a heart is never dark
+
+
+def _join(scenes, change, W, H, notes):
+    """Scenes in a row, looping. Returns (frame count, frame function)."""
+    T = {'cut': 0, 'heart': 1.3, 'wipe': .6, 'fade': .8, 'push': .5, 'stack': .5}[change]
+    n = len(scenes); how = []
     for k in range(n):
-        fig, bg = figs[k % len(figs)], bgs[k % len(bgs)]
-        if (fig, bg) not in cache:
-            cache[fig, bg] = _dance_shot(s, f, W, H, top, bottom, fig, bg)
-        shots.append(cache[fig, bg])
-    shot = FPS  # one second each, two beats: calm, and far below the flashing limit
+        a, b = scenes[k]['bg'], scenes[(k + 1) % n]['bg']; h = change
+        if h == 'heart' and (b not in OPENS or a == b or (b == 'coral' and a in ('teal', 'mint'))):
+            h = 'cut' if a == b else 'wipe'
+            if a != b:
+                notes.append(f'A heart that opens {a} to {b} would break a heart color rule, so that change is a wipe.')
+        how.append(h if n > 1 else 'cut')
+    plan = []
+    for k in range(n):
+        plan += [(k, j / FPS, None) for j in range(round(scenes[k]['dur'] * FPS))]
+        t = round(({'cut': 0, 'wipe': .6}.get(how[k], T)) * FPS)
+        plan += [(k, scenes[k]['dur'] + j / FPS, (j + 1) / (t + 1)) for j in range(t)]
+        scenes[(k + 1) % n]['lead'] = t / FPS
 
     def frame(i):
-        k, j = divmod(i, shot)
-        return shots[k](j / shot)
-    return n * shot, frame
+        k, t, p = plan[i]; A = scenes[k]; a = A['draw'](t)
+        if p is None:
+            return a
+        B = scenes[(k + 1) % n]; b = B['draw']((p - 1) * B['lead']); h = how[k]
+        if h == 'heart':
+            m = _heart_open(W, H, p); return _u8(a * (1 - m) + b * m)
+        if h == 'fade':
+            q = _sine(p); return _u8(a * (1 - q) + b.astype(np.float32) * q)
+        q = _sine(p); x = int(round(W * q)); y = int(round(H * q))
+        if h == 'wipe':
+            return np.concatenate([b[:, :x], a[:, x:]], 1)
+        if h == 'push':
+            return np.concatenate([a[:, x:], b[:, :x]], 1)
+        return np.concatenate([a[:H - y], b[:y]], 0)
+    return len(plan), frame
 
 
-def _dance_shot(s, f, W, H, top, bottom, fig, bg):
-    tc, acc, hc, fc, gc, lv = _set(bg)
-    L = _Lab('dance', s, W, H, bg)
-    y = top
-    if s.get('logo') != 'none':
+def _confetti(frame, n, W, H):
+    """Brand-color paper falling over a finished loop, seamless."""
+    r = random.Random(8); cols = [_rgb(c) for c in ('white', 'teal', 'cream', 'coral')]
+    bits = [(r.random() * W, r.random(), r.choice((1, 1, 2)) if n > 4 * FPS else 1, r.random() * 6.3, r.choice((-2, -1, 1, 2)), cols[k % 4])
+            for k in range(54)]
+
+    def fn(i):
+        im = Image.fromarray(frame(i)); d = ImageDraw.Draw(im)
+        for x, u0, turns, ph, spin, c in bits:
+            u = (u0 + turns * i / n) % 1; a = ph + spin * 2 * math.pi * i / n
+            cx, cy = x + 30 * math.sin(2 * math.pi * u * 2 + ph), -30 + u * (H + 60); ca, sa = math.cos(a), math.sin(a)
+            d.polygon([(cx + px * ca - py * sa, cy + px * sa + py * ca) for px, py in ((-13, -7), (13, -7), (13, 7), (-13, 7))],
+                      fill=tuple(int(v) for v in c))
+        return np.asarray(im)
+    return fn
+
+
+# ---------- figures ----------
+MOVES = ('still', 'float', 'slide', 'trail', 'instrument', 'zoom', 'row')
+CHANGES = ('heart', 'cut', 'wipe', 'fade')
+
+
+# the instrument's second color, where both colors read on the figure and on the background
+ALT = {'coral': 'teal', 'teal': 'white', 'cream': 'white', 'sand': 'white', 'white': 'cream', 'mint': 'white'}
+
+
+def _mask(name):
+    if name not in FIGURES:
+        raise BrandRuleError(f'Unknown video figure "{name}". Use one of: {", ".join(FIGURES)}. Never draw a new one.')
+    return Image.open(os.path.join(ep.HERE, 'figures', name + '.png')).convert('RGB')
+
+
+def _place(im, W, H, k, x, y):
+    """A figure drawn at scale k with its corner at (x, y): figure and instrument masks."""
+    q = 1 / k
+    a = np.asarray(im.transform((W, H), Image.AFFINE, (q, 0, -x * q, 0, q, -y * q), Image.BICUBIC)).astype(np.float32) / 255
+    return a[..., :1], a[..., 1:2]
+
+
+def _head(s, bg, W, H, f, logo):
+    """Logo and headline at the top of a flat background. Returns the frame and where the words end."""
+    tc, acc, hc, _, _, lv = _set(bg); L = _Lab('figures', s, W, H, bg); L.bg = bg
+    L.post = Image.new('RGBA', (W, H), hexrgb(bg)); y = SAFE[f][0]
+    if logo:
         lg = _logo(lv, 308); L.post.alpha_composite(lg, (72, y)); y += lg.height + 44
     if s.get('headline'):
         st = L.fit(s['headline'], 'GoogleSansFlex-680', 104, 1.02, W - 144, 330, accents=L.accents())
         y += L.text(s['headline'], st, 72, y, W - 144, tc, L.accents(), acc, hc=hc) + 36
     L.post.alpha_composite(L.txt)
-    base = np.asarray(L.post.convert('RGB')).astype(np.float32)
-    text_bottom = y
+    return _arr(L.post).astype(np.float32), y
 
-    m = _mask(fig); p = FIGURES[fig]
-    room = H - text_bottom
-    if p.get('free'):
-        h = room - 40 - (80 if p['move'] == 'jump' else 30); w = h * m.width / m.height
-        if w > W - 100:
-            w = W - 100; h = w * m.height / m.width
-        x0, y0 = (W - w) / 2, H - 40 - h
+
+def _figures(s, notes):
+    """Silhouettes on flat color. The figure holds its pose, and one thing at a time moves."""
+    f, (W, H) = _size(s); move = _pick(s, 'move', MOVES, 'move'); change = _pick(s, 'change', CHANGES, 'change')
+    figs = s.get('figures') or ['jump', 'curly-hair', 'duo']; bgs = s.get('bgs') or s.get('bg') or ['coral', 'teal', 'cream']
+    figs = [figs] if isinstance(figs, str) else list(figs); bgs = [bgs] if isinstance(bgs, str) else list(bgs)
+    for x in figs:
+        _mask(x)
+    for b in bgs:
+        _set(b)
+    logo = s.get('logo') != 'none' and not s.get('end_logo')
+    if move == 'instrument' and (set(bgs) - set(ALT) or not set(figs) <= {'jump', 'duo', 'curly-hair', 'syringe'}):
+        raise BrandRuleError('The instrument changes color on coral, teal, cream, sand, white or mint, never on navy or ink.')
+    if move == 'row':
+        return _row(s, f, W, H, figs, bgs[0], logo)
+    n = max(len(figs), len(bgs)) if s.get('figures') or s.get('bgs') else 3
+    if len(figs) == 1 and len(bgs) == 1:
+        n = 1
+    if n > 8:
+        raise BrandRuleError('At most 8 figures or colors in one loop.')
+    same = len(set(figs)) == 1; least = .5 if same and move == 'still' and change == 'cut' else 1.5
+    hold = float(s.get('hold') or max(least, 1.5 if move == 'still' else 2.4))
+    if hold < least:
+        raise BrandRuleError(f'Each {"color" if same else "figure"} holds at least {least} seconds.')
+    if move == 'slide' and change != 'cut':
+        change = 'cut'
+    sc = [_figure_scene(s, f, W, H, figs[k % len(figs)], bgs[k % len(bgs)], move, hold, logo) for k in range(n)]
+    if s.get('end_logo'):
+        sc.append(_end_scene(s.get('end_bg') or ('cream' if bgs[(n - 1) % len(bgs)] != 'cream' else 'coral'), W, H))
+    return _join(sc, change, W, H, notes)
+
+
+def _figure_scene(s, f, W, H, fig, bg, move, hold, logo):
+    base, text_y = _head(s, bg, W, H, f, logo); m = _mask(fig); kind = FIGURES[fig]; _, _, _, fc, gc, _ = _set(bg)
+    fcol, gcol = _rgb(fc), _rgb(gc); lift = 80 if move == 'float' else 0; Z = 1.08 if move == 'zoom' else 1
+    side = GAP + (130 if move == 'trail' else 0); room = H - text_y
+    if kind == 'whole':
+        k = min((W - 2 * side) / m.width, (room - 60 - lift) / m.height) / Z; x = (W - k * m.width) / 2; y = H - 50 - k * m.height
+    elif kind == 'portrait':
+        k = (W - 2 * side) / m.width / Z; x = (W - k * m.width) / 2; y = max(text_y + 10 + lift, H - k * m.height + lift + 4)
+        if y + k * m.height < H:
+            k = (H - y + 2) / m.height; x = (W - k * m.width) / 2
+            if x < GAP:
+                y = H - (W - 2 * GAP) / m.width * m.height; k = (W - 2 * GAP) / m.width; x = GAP
     else:
-        w = W * p['w']; h = w * m.height / m.width
-        if h < room * .8 and fig != 'heart-hands':  # tall frames: let the figure fill the space
-            w *= room * .8 / h; h = room * .8
-        y0 = max(H - h + 30, text_bottom + 20)  # short frames: let it run off the bottom, never into the text
-        x0 = W - w + 30 if p.get('side') == 'right' else (W - w) / 2
-    fcol, gcol = (np.array(hexrgb(c)[:3], np.float32) for c in (fc, gc))
-    k = w / m.width
-    foot = y0 + h
+        k = 1.12 * W / m.width; x = (W - k * m.width) / 2; y = max(text_y + 10, H - k * m.height)
+        if move not in ('still', 'zoom'):
+            raise BrandRuleError('The heart hands hold still or beat. Use the heart video with style "hands" for the beat.')
+        Z = 1
+    r0, g0 = _place(m, W, H, k, x, y); done = _u8(_on(_on(base, r0, fcol), g0, gcol)); cx = W / 2
 
     def draw(t):
-        sx, sy, sh, dy = 1.0, 1.0, 0.0, 0.0
-        beat = abs(math.sin(2 * math.pi * t))  # two bounces a second
-        if p['move'] == 'jump':
-            dy = -80 * 4 * t * (1 - t); sh = .03 * math.sin(2 * math.pi * t)
-            land = math.exp(-(min(t, 1 - t) / .05) ** 2); sy = 1 - .035 * land; sx = 1 + .02 * land
-        elif p['move'] == 'sway':
-            sh = .05 * math.sin(2 * math.pi * t); sy = 1 - .022 * (1 - beat)
-        elif p['move'] == 'nod':
-            sh = .018 * math.sin(2 * math.pi * t); sy = 1 - .008 * (1 - beat)
+        if move == 'float':
+            dy = -lift * _sine(1 - abs(((t / 2.4) % 1) * 2 - 1)); r, g = _place(m, W, H, k, x, y + dy)
+        elif move == 'slide':
+            if t >= .7:
+                return done
+            r, g = _place(m, W, H, k, x - (x + k * m.width) * (1 - _out(t / .7)), y)
+        elif move == 'zoom':
+            z = k * (1 + (Z - 1) * min(1, max(0, t / (hold + 1)))); r, g = _place(m, W, H, z, cx - z * m.width / 2, y if kind == 'portrait' else y + (k - z) * m.height)
+        elif move == 'instrument':
+            alt = _rgb(ALT[bg] if fig != 'syringe' or bg in ('coral', 'teal') else 'navy' if bg == 'mint' else 'teal')
+            q = _sine(1 - abs(((t / hold) % 1) * 2 - 1)); return _u8(_on(_on(base, r0, fcol), g0, gcol * (1 - q) + alt * q))
+        elif move == 'trail':
+            d = 62 * math.sin(2 * math.pi * t / 2.4); a = base
+            for j, c in ((-2, 'teal' if bg not in ('teal', 'mint') else 'cream'), (-1, 'coral' if bg != 'coral' and fc != 'coral' else 'cream')):
+                r, g = _place(m, W, H, k, x + j * d, y); a = _on(a, np.clip(r + g, 0, 1), _rgb(c))
+            return _u8(_on(_on(a, r0, fcol), g0, _rgb('white')))
         else:
-            sx = sy = 1 - .05 * (1 - min(1, _pump(t)))
-        cx = x0 + w / 2
-        # frame pixel (X, Y) -> figure pixel; the bottom edge stays put and the top leans
-        a = 1 / (k * sx); e = 1 / (k * sy)
-        b = sh / (k * sx)
-        c = (-(cx + sh * (foot + dy))) / (k * sx) + m.width / 2
-        g = m.height - (foot + dy) * e
-        fm = np.asarray(m.transform((W, H), Image.AFFINE, (a, b, c, 0, e, g), Image.BICUBIC)).astype(np.float32) / 255
-        r, gr = fm[..., :1], fm[..., 1:2]
-        return np.clip(base * (1 - np.clip(r + gr, 0, 1)) + fcol * r + gcol * gr, 0, 255).astype(np.uint8)
-    return draw
+            return done
+        return _u8(_on(_on(base, r, fcol), g, gcol))
+    if move in ('float', 'trail'):
+        hold = max(2.4, round(hold / 2.4) * 2.4)
+    return dict(dur=hold, draw=draw, bg=bg)
+
+
+def _row(s, f, W, H, figs, bg, logo):
+    """A line of whole figures scrolls past at a steady speed."""
+    figs = [x for x in figs if FIGURES[x] == 'whole'] or ['jump', 'duo']
+    base, ty = _head(s, bg, W, H, f, logo); _, _, _, fc, gc, _ = _set(bg); h = min(H - ty - 90, 900); gap = 110
+    ims = [m.resize((round(h * m.width / m.height), round(h)), Image.LANCZOS) for m in map(_mask, figs)]
+    one = sum(i.width + gap for i in ims); reps = math.ceil((W + one) / one) + 1
+    strip = Image.new('RGB', (one * reps, round(h))); x = 0
+    for _ in range(reps):
+        for i in ims:
+            strip.paste(i, (x, 0)); x += i.width + gap
+    st = np.asarray(strip).astype(np.float32) / 255; y0 = H - 50 - st.shape[0]; n = round(one / 330 * FPS)
+
+    def frame(i):
+        x = int(round(one * i / n)); a = st[:, x:x + W]; b = base.copy()
+        b[y0:y0 + a.shape[0]] = _on(_on(b[y0:y0 + a.shape[0]], a[..., :1], _rgb(fc)), a[..., 1:2], _rgb(gc)); return _u8(b)
+    return n, frame
+
+
+# ---------- words ----------
+WORDS = ('word', 'type', 'lines', 'giant', 'swap', 'roll', 'blink', 'rows')
 
 
 def _static(s, f, W, H, bg, name):
@@ -190,57 +351,193 @@ def _foot(L, s, f, H, align='left'):
     return y
 
 
+def _headline(s, W, size, maxh, bg, what='words'):
+    """The headline as a clear layer plus its lines: [(top, bottom, x of each letter's right edge, is word end)]."""
+    L = _Lab(what, s, W, 1920, bg); tc, acc, hc, *_ = _set(bg); ac = L.accents()
+    st = L.fit(s['headline'], 'GoogleSansFlex-680', size, 1.02, W - 144, maxh, accents=ac)
+    h = L.text(s['headline'], st, 72, 60, W - 144, tc, ac, acc, hc=hc)
+    lines = []
+    for j, ln in enumerate(ep.balanced(ep.tokens(s['headline'], ac)[0], st, W - 144)):
+        base = 60 + j * st.line_h() + st.baseline(); x = 72; marks = []
+        words = ' '.join(w[0] for w in ln)
+        for c in range(1, len(words) + 1):
+            if words[c - 1] != ' ':
+                marks.append((x + st.wlen(words[:c]) + 3, c == len(words) or words[c] == ' '))
+        lines.append((int(base - .8 * st.size), int(base + .235 * st.size), marks))
+    return L.txt.crop((0, 0, W, int(h + 120))), lines, h, st
+
+
+def _words(s, notes):
+    """The headline alone, big. The words arrive one allowed way, then hold."""
+    f, (W, H) = _size(s); style = _pick(s, 'style', WORDS, 'way for words to arrive'); bg = s.get('bg', 'navy'); _set(bg)
+    if not s.get('headline'):
+        raise BrandRuleError('This video needs a headline.')
+    if style == 'rows':
+        return _rows(s, W, H, bg)
+    if style == 'giant':
+        return _giant(s, W, H, notes)
+    s2 = dict(s, logo='none') if s.get('end_logo') else s
+    L = _static(s2, f, W, H, bg, 'words'); bot = _foot(L, s2, f, H); top = SAFE[f][0]
+    base = _arr(L.post).astype(np.float32); swaps = s.get('swaps') or []
+    if style in ('swap', 'roll'):
+        if not 2 <= len(swaps) <= 5:
+            raise BrandRuleError('Pass swaps=[...], 2 to 5 short endings for the headline.')
+        st = Style('GoogleSansFlex-680', 124, 1.02)
+        while max(st.f.getlength(w) for w in swaps + [max(re.split(r'\s+', s['headline']), key=len)]) > W - 144:
+            st = Style('GoogleSansFlex-680', st.size * .95, 1.02)
+        tx, lines, h, st = _headline(dict(s, accent=None), W, st.size, (bot - top) * .7, bg); y = top + (bot - top - h - st.line_h()) / 2
+        im = L.post.copy(); im.alpha_composite(tx, (0, int(y) - 60)); held = _arr(im).astype(np.float32)
+        lh = int(st.line_h() * 1.1); y1 = int(y + h); ls = st; tiles = []
+        for w in swaps:
+            t = Image.new('L', (W, lh), 0); ImageDraw.Draw(t).text((72, st.size * .86), w, font=ls.f, fill=255, anchor='ls')
+            tiles.append(np.asarray(t).astype(np.float32)[..., None] / 255)
+        per = int(1.3 * FPS); mv = 12 if style == 'roll' else 0; n = per * len(swaps); col = _rgb(_set(bg)[1])
+
+        def frame(i):
+            k, j = divmod(i, per); a = tiles[k]
+            if j >= per - mv:
+                q = int(lh * _sine((j - per + mv + 1) / (mv + 1))); a = np.concatenate([a[q:], tiles[(k + 1) % len(tiles)][:q]], 0)
+            b = held.copy(); b[y1:y1 + lh] = _on(b[y1:y1 + lh], a, col); return _u8(b)
+        return n, frame
+    tx, lines, h, st = _headline(s, W, 168, (bot - top) * .9, bg); y0 = int(top + (bot - top - h) / 2) - 60
+    full = np.asarray(tx).astype(np.float32); al = full[..., 3:] / 255; rgb = full[..., :3]
+
+    def put(mask):
+        b = base.copy(); hh = mask.shape[0]; b[y0:y0 + hh] = _on(b[y0:y0 + hh], mask, rgb[:hh]); return _u8(b)
+    if style == 'blink':
+        if not s.get('accent'):
+            raise BrandRuleError('A blink video needs an accent phrase.')
+        off = np.asarray(_headline(dict(s, accent=None), W, st.size, 9999, bg)[0]).astype(np.float32); A = put(al)
+        b = base.copy(); hh = min(off.shape[0], H - y0); b[y0:y0 + hh] = _on(b[y0:y0 + hh], off[:hh, :, 3:] / 255, off[:hh, :, :3]); B = _u8(b)
+        if off.shape != full.shape:
+            raise BrandRuleError('That headline wraps differently without its accent. Shorten it.')
+        return FPS, lambda i: A if i < FPS / 2 else B
+    if style == 'lines':
+        def draw(t):
+            a = np.zeros_like(al)
+            for j, (y, yb, _) in enumerate(lines):
+                q = int((yb - y) * (1 - _out((t - j * .15) / .55)))
+                if q < yb - y:
+                    a[y + q:yb] = al[y:yb - q]
+            return a
+
+        def rgb_at(t):
+            c = rgb.copy()
+            for j, (y, yb, _) in enumerate(lines):
+                q = int((yb - y) * (1 - _out((t - j * .15) / .55)))
+                if 0 < q < yb - y:
+                    c[y + q:yb] = rgb[y:yb - q]
+            return c
+        full_f = put(al); n_in = .15 * len(lines) + .55
+
+        def show(t):
+            if t >= n_in:
+                return full_f
+            b = base.copy(); a = draw(max(0, t)); hh = a.shape[0]; b[y0:y0 + hh] = _on(b[y0:y0 + hh], a, rgb_at(max(0, t))); return _u8(b)
+    else:
+        stops = [(j, x) for j, (_, _, m) in enumerate(lines) for x, end in m if end or style == 'type']
+        gap = .055 if style == 'type' else .34; n_in = gap * len(stops); cache = {}
+
+        def show(t):
+            c = min(len(stops), max(0, int(t / gap + 1e-6)) + 1)
+            if c not in cache:
+                cache.clear(); j, x = stops[c - 1]; a = al.copy(); y, yb, _ = lines[j]
+                a[yb:] = 0
+                a[y:yb, int(x):] = 0
+                cache[c] = put(a)
+            return cache[c]
+    sc = [dict(dur=n_in + 2.0, draw=show, bg=bg)]
+    if s.get('end_logo'):
+        sc.append(_end_scene(bg, W, H))
+    return _join(sc, 'cut', W, H, notes)
+
+
+def _giant(s, W, H, notes):
+    """One huge word at a time. An accent phrase stays together and holds longer."""
+    a = _Lab('words', s, W, H, 'coral').accents(); bgs = s.get('bgs') or ['coral', 'navy', 'teal']; sc = []
+    for k, (w, _) in enumerate(ep.tokens(s['headline'], a)[0]):
+        bg = bgs[k % len(bgs)]; tc = _set(bg)[0]; st = Style('GoogleSansFlex-680', 460, 1)
+        while st.f.getlength(w) > W - 144:
+            st = Style('GoogleSansFlex-680', st.size * .96, 1)
+        im = Image.new('RGB', (W, H), hexrgb(bg)[:3]); ImageDraw.Draw(im).text((W / 2, H / 2 + st.size * .35), w, font=st.f, fill=hexrgb(tc), anchor='ms')
+        fr = np.asarray(im); long = any(x and x.lower() in w.lower() for x in a)
+        sc.append(dict(dur=1.4 if long else .55, draw=lambda t, fr=fr: fr, bg=bg))
+    if s.get('logo') != 'none':
+        sc.append(_end_scene('cream', W, H))
+    return _join(sc, 'cut', W, H, notes)
+
+
+def _rows(s, W, H, bg):
+    """The headline repeats down the frame, one row lit at a time."""
+    t = s['headline']; st = Style('GoogleSansFlex-680', 300, 1)
+    while st.f.getlength(t) > W - 144:
+        st = Style('GoogleSansFlex-680', st.size * .97, 1)
+    if st.size < 120:
+        raise BrandRuleError('Repeated rows need 1 to 3 short words, like "Enroll Now".')
+    n = int((H - 120) // (st.size * 1.17)); step = (H - 144 - st.size * .74) / (n - 1); _, _, hot, *_ = _set(bg)
+    dim = {'coral': '#ff8a68', 'teal': '#2b8f8e', 'navy': '#24486a', 'ink': '#24384d'}.get(bg, '#dcd5c8'); fr = []
+    for k in range(n):
+        im = Image.new('RGB', (W, H), hexrgb(bg)[:3]); d = ImageDraw.Draw(im)
+        for j in range(n):
+            d.text((72, 72 + st.size * .74 + j * step), t, font=st.f, fill=hexrgb(hot) if j == k else dim, anchor='ls')
+        fr.append(np.asarray(im))
+    return n * FPS // 2, lambda i: fr[i // (FPS // 2)]
+
+
+# ---------- hearts ----------
+def _line_mask(pts, W, H, sw=14):
+    lm = Image.new('L', (W * 2, H * 2), 0); d = ImageDraw.Draw(lm); P = [(a * 2, b * 2) for a, b in pts]
+    d.line(P, fill=255, width=sw * 2, joint='curve')
+    for a, b in P:
+        d.ellipse((a - sw, b - sw, a + sw, b + sw), fill=255)
+    return np.asarray(lm.resize((W, H), Image.LANCZOS)).astype(np.float32)[..., None] / 255
+
+
+def _beat_at(x, mid, u):
+    pts = [(x, mid)]; y = mid
+    for dx, dy in ((.12, -.22), (.2, .62), (.22, -.9), (.18, .68), (.1, -.18)):
+        x += dx * u * .8; y += dy * u; pts.append((x, y))
+    return pts
+
+
 def _heartbeat(s, notes):
-    """A heartbeat line runs across the frame and the logo heart at its end beats."""
-    f, (W, H) = _size(s); bg = s.get('bg', 'navy'); tc, acc, hc, *_ = _set(bg)
+    """The heartbeat line draws across at full strength and the logo heart lands and beats. Or the line scrolls."""
+    f, (W, H) = _size(s); bg = s.get('bg', 'navy'); tc, acc, hc, *_ = _set(bg); style = _pick(s, 'style', ('draw', 'scroll'), 'heartbeat')
     L = _static(s, f, W, H, bg, 'heartbeat')
     bot = _foot(L, s, f, H); y = SAFE[f][0]
     if not s.get('headline'):
         raise BrandRuleError('This video needs a headline.')
-    line_h = 260
-    sb = Style('MozillaText-460', 46, 1.34, .0125)
+    line_h = 260; sb = Style('MozillaText-460', 46, 1.34, .0125)
     sub = s.get('sub') or ''; sh = ep.measure(sub, sb, W - 144) + 26 if sub else 0
-    room = bot - y - line_h - 40 - sh
-    st = L.fit(s['headline'], 'GoogleSansFlex-680', 128, 1.02, W - 144, room, accents=L.accents())
+    st = L.fit(s['headline'], 'GoogleSansFlex-680', 128, 1.02, W - 144, bot - y - line_h - 40 - sh, accents=L.accents())
     y += L.text(s['headline'], st, 72, y, W - 144, tc, L.accents(), acc, hc=hc)
     if sub:
         y += 26 + L.text(sub, sb, 72, y + 26, W - 144, tc)
     L.post.alpha_composite(L.txt)
-    base = np.asarray(L.post.convert('RGB')).astype(np.float32)
-    mid = (y + bot) / 2 + 10
+    base = _arr(L.post).astype(np.float32); mid = (y + bot) / 2 + 10; col = _rgb(hc); u = line_h * .8
+    if style == 'scroll':
+        P = 420; pts = [(-20, mid)]
+        for k in range(6):
+            pts += _beat_at(k * P + 100, mid, u)
+        pts.append((6 * P, mid)); lm = _line_mask(pts, 6 * P, H); n = int(P / 250 * FPS)
+        return n, lambda i: _u8(_on(base, lm[:, 60 + int(round(P * i / n)):][:, :W], col))
     hw = 150; hx = W - 72 - hw / 2; end = hx - hw / 2 - 26
-    # the line, once; the sweep is a mask over it
-    pts = [(-20, mid)]
-    for cx in (W * .2, W * .52):
-        x = cx; yy = mid; pts.append((x, yy)); u = line_h * .8
-        for dx, dy in ((.12, -.22), (.2, .62), (.22, -.9), (.18, .68), (.1, -.18)):
-            x += dx * u * .8; yy += dy * u; pts.append((x, yy))
-    pts.append((end, mid))
-    lm = Image.new('L', (W * 2, H * 2), 0); d = ImageDraw.Draw(lm); sw = 14
-    P = [(a * 2, b * 2) for a, b in pts]; d.line(P, fill=255, width=sw * 2, joint='curve')
-    for a, b in P:
-        d.ellipse((a - sw, b - sw, a + sw, b + sw), fill=255)
-    line = np.asarray(lm.resize((W, H), Image.LANCZOS)).astype(np.float32)[..., None] / 255
-    col = np.array(hexrgb(hc)[:3], np.float32); xs = np.arange(W, dtype=np.float32)
-    N = 2 * FPS; big = heart(hw * 4, hc)
+    lm = _line_mask([(-20, mid)] + _beat_at(W * .2, mid, u) + _beat_at(W * .52, mid, u) + [(end, mid)], W, H)
+    xs = np.arange(W, dtype=np.float32); T = 1.2; N = int((T + 2.4) * FPS); big = heart(hw * 4, hc); drawn = _u8(_on(base, lm, col))
 
     def frame(i):
-        t = i / N
-        head = ((t + .5) % 1) * (end + 80)
-        behind = (head - xs) % (end + 80)  # how long ago the light passed here
-        al = np.clip(1.15 - behind / (end * .95), .16, 1) * np.where(xs <= head, 1, np.clip((xs - head) / 70, 0, 1))
-        a = line * al[None, :, None]
-        im = Image.fromarray(np.clip(base * (1 - a) + col * a, 0, 255).astype(np.uint8)).convert('RGBA')
-        z = hw * (1 + .22 * _pump(((t + .5 + .12) % 1)))
+        t = i / FPS
+        if t < T:
+            return _u8(_on(base, lm * (xs <= (t + .1) / T * (end + 20))[None, :, None], col))
+        im = Image.fromarray(drawn).convert('RGBA'); z = hw * (1 + .22 * _pump(((t - T) / 1.2) % 1))
         hi = big.resize((int(z), int(z * big.height / big.width)), Image.LANCZOS)
-        im.alpha_composite(hi, (int(round(hx - hi.width / 2)), int(round(mid - hi.height / 2))))
-        return np.asarray(im.convert('RGB'))
+        im.alpha_composite(hi, (int(round(hx - hi.width / 2)), int(round(mid - hi.height / 2)))); return _arr(im)
     return N, frame
 
 
-def _pulse(s, notes):
-    """The logo heart beats, big, over a short headline. With a photo, the photo is inside the heart."""
-    N = int(FPS * 1.2)
+def _hearts(s, notes):
+    """The brand heart does the moving: beat, float, grid, weeks, spin, hands. With a photo, the photo beats inside it."""
+    style = _pick(s, 'style', ('beat', 'float', 'grid', 'weeks', 'spin', 'hands'), 'heart style'); N = int(FPS * 1.2)
     if s.get('photo'):
         if s.get('format', 'feed') != 'feed':
             raise BrandRuleError('A photo inside the heart comes in the feed size (4:5). For a story, use the photo video.')
@@ -256,12 +553,59 @@ def _pulse(s, notes):
                                          Image.BICUBIC, fillcolor=bgc)
             im.paste(a, box[:2]); return np.asarray(im)
         return N, frame
-    f, (W, H) = _size(s); bg = s.get('bg', 'coral'); tc, acc, hc, *_ = _set(bg)
-    L = _static(s, f, W, H, bg, 'pulse')
-    bot = _foot(L, s, f, H, 'center'); top = SAFE[f][0]
-    sb = Style('MozillaText-460', 46, 1.34, .0125)
-    sub = s.get('sub') or ''; sh = ep.measure(sub, sb, W - 200) + 26 if sub else 0
-    hh = 0
+    f, (W, H) = _size(s); bg = s.get('bg', {'spin': 'navy', 'weeks': 'navy', 'hands': 'cream'}.get(style, 'coral')); tc, acc, hc, fc, gc, _ = _set(bg)
+    if style in ('float', 'hands'):
+        base, ty = _head(s, bg, W, H, f, s.get('logo') != 'none'); m = _mask('heart-hands'); k = 1.12 * W / m.width; y = max(ty + 10, H - k * m.height)
+        zs = lambda t: 1 - .045 * (1 - _pump(t / 1.2)) if style == 'hands' else 1
+
+        def hands(t):
+            z = k * zs(t); return _place(m, W, H, z, (W - z * m.width) / 2, y + (k - z) * m.height)[0]
+        if style == 'hands':
+            return N, lambda i: _u8(_on(base, hands(i / FPS), _rgb(fc)))
+        still = Image.fromarray(_u8(_on(base, hands(0), _rgb(fc)))).convert('RGBA'); r = random.Random(3); n = 4 * FPS; gone = ty + 20
+        bits = [(90 + (W - 180) * ((j * .618) % 1), r.random(), heart(r.randint(50, 105), hc), r.random() * 6.3) for j in range(8)]
+
+        def frame(i):
+            im = still.copy()
+            for x, u0, h, ph in bits:
+                u = (u0 + i / n) % 1; yy = H - u * (H - gone); q = min(1, 5 * (1 - u))
+                hh = h if q == 1 else h.resize((max(1, int(h.width * q)), max(1, int(h.height * q))), Image.LANCZOS)  # shrinks away, never fades
+                im.alpha_composite(hh, (int(x + 26 * math.sin(2 * math.pi * u + ph) - hh.width / 2), max(0, int(yy))))
+            return _arr(im)
+        return n, frame
+    if style == 'grid':
+        im = Image.new('RGBA', (W, H), hexrgb(bg)); cols = 5; cell = (W - 100) / cols; rows = int((H - 100) // cell); h = heart(cell * .7, hc); fr = [_arr(im)]
+        for j in range(rows * cols):
+            im.alpha_composite(h, (int(50 + (j % cols + .5) * cell - h.width / 2), int((H - rows * cell) / 2 + (j // cols + .5) * cell - h.height / 2))); fr.append(_arr(im))
+        return 2 * len(fr) + 2 * FPS, lambda i: fr[min(len(fr) - 1, i // 2)]
+    L = _static(s, f, W, H, bg, 'hearts'); bot = _foot(L, s, f, H, 'left' if style == 'weeks' else 'center'); top = SAFE[f][0]
+    if style == 'weeks':
+        s.setdefault('headline', '8 Weeks to CCMA-Ready'); y = top
+        st = L.fit(s['headline'], 'GoogleSansFlex-680', 128, 1.02, W - 144, 330, accents=L.accents())
+        y += L.text(s['headline'], st, 72, y, W - 144, tc, L.accents(), acc, hc=hc); L.post.alpha_composite(L.txt)
+        cell = min((W - 144) / 4, (bot - y - 40) / 2); hi = heart(cell * .74, hc); dim = heart(cell * .74, {'navy': '#3a5570', 'ink': '#33475b'}.get(bg, 'white'))
+        if bg not in ('navy', 'ink'):
+            dim.putalpha(dim.getchannel('A').point(lambda v: v * 2 // 5))
+        at = [(int(72 + (W - 144) / 4 * (j % 4 + .5) - hi.width / 2), int((y + bot) / 2 - cell + (j // 4 + .5) * cell - hi.height / 2)) for j in range(8)]; fr = []
+        for c in range(9):
+            im = L.post.copy()
+            for j, p in enumerate(at):
+                im.alpha_composite(hi if j < c else dim, p)
+            fr.append(_arr(im))
+        per = int(.4 * FPS); return 8 * per + 2 * FPS, lambda i: fr[min(8, i // per + 1)]
+    sb = Style('MozillaText-460', 46, 1.34, .0125); sub = s.get('sub') or ''; sh = ep.measure(sub, sb, W - 200) + 26 if sub else 0; hh = 0
+    if style == 'spin':  # white words sit on the turning heart
+        if hc != 'coral':
+            raise BrandRuleError('The spinning heart is coral with white words, on navy, ink, cream, sand or white.')
+        if not s.get('headline'):
+            raise BrandRuleError('The spinning heart needs a short headline over it.')
+        hw = W * .86; cy = top + (bot - top) / 2; big = heart(int(hw), 'coral'); st = L.fit(s['headline'], 'GoogleSansFlex-680', 130, 1.02, hw * .56, hw * .42)
+        h = ep.measure(s['headline'], st, hw * .56); L.text(s['headline'], st, W / 2 - hw * .28, cy - h / 2, hw * .56, 'white', align='center'); n = 3 * FPS
+        def frame(i):
+            a = 2 * math.pi * _sine(i / n / .75); c, d = math.cos(a), math.sin(a); mx, my = big.width / 2, big.height * .46
+            im = L.post.copy(); im.alpha_composite(big.transform((W, H), Image.AFFINE, (c, d, mx - c * W / 2 - d * cy, -d, c, my + d * W / 2 - c * cy), Image.BICUBIC))
+            im.alpha_composite(L.txt); return _arr(im)
+        return n, frame
     if s.get('headline'):
         st = L.fit(s['headline'], 'GoogleSansFlex-680', 104, 1.02, W - 144, (bot - top) * .4, accents=L.accents())
         hh = ep.measure(s['headline'], st, W - 144, L.accents())
@@ -269,20 +613,59 @@ def _pulse(s, notes):
     if sub:
         L.text(sub, sb, 100, bot - sh + 26, W - 200, tc, align='center')
     L.post.alpha_composite(L.txt)
-    room = bot - sh - hh - 50 - top
-    hw = min(W * .74, room / 1.0) / 1.08; cy = top + room / 2; big = heart(int(hw * 1.5), hc)
+    room = bot - sh - hh - 50 - top; hw = min(W * .74, room) / 1.08; cy = top + room / 2; big = heart(int(hw * 1.5), hc)
 
     def frame(i):
-        z = hw * (.92 + .16 * min(1, _pump(i / N))) / big.width; q = 1 / z
-        im = L.post.copy()
+        z = hw * (.92 + .16 * _pump(i / N)) / big.width; q = 1 / z; im = L.post.copy()
         im.alpha_composite(big.transform((W, H), Image.AFFINE, (q, 0, big.width / 2 - q * W / 2, 0, q, big.height / 2 - q * cy), Image.BICUBIC))
-        return np.asarray(im.convert('RGB'))
+        return _arr(im)
     return N, frame
 
 
+# ---------- button ----------
+def _button(s, notes):
+    """The button pulses, with sparkles around it. It is there from the first frame."""
+    f, (W, H) = _size(s); bg = s.get('bg', 'navy'); tc, acc, hc, *_ = _set(bg)
+    if not s.get('button') or not s.get('headline'):
+        raise BrandRuleError('This video needs a headline and a button.')
+    txt = s['button']; s = dict(s, button=None); L = _static(dict(s, button=txt), f, W, H, bg, 'button'); L.s = s; bot = _foot(L, s, f, H); y = SAFE[f][0]
+    bs = Style('GoogleSansFlex-700', 54, 1)
+    while bs.f.getlength(txt) + 2.8 * bs.size > W - 200:
+        bs = Style('GoogleSansFlex-700', bs.size * .95, 1)
+        if bs.size < 34:
+            raise BrandRuleError('The button text is too long to fit. Shorten it.')
+    pw, ph = bs.f.getlength(txt) + 2.8 * bs.size, bs.size * 2.8; sb = Style('MozillaText-460', 46, 1.34, .0125); sub = s.get('sub') or ''
+    sh = ep.measure(sub, sb, W - 144) + 26 if sub else 0
+    st = L.fit(s['headline'], 'GoogleSansFlex-680', 150, 1.02, W - 144, bot - y - ph - sh - 150, accents=L.accents()); h = ep.measure(s['headline'], st, W - 144, L.accents())
+    y += (bot - y - h - sh - 70 - ph) / 2
+    y += L.text(s['headline'], st, 72, y, W - 144, tc, L.accents(), acc, hc=hc)
+    if sub:
+        y += 26 + L.text(sub, sb, 72, y + 26, W - 144, tc)
+    L.post.alpha_composite(L.txt); cx, cy = 72 + pw / 2, y + 70 + ph / 2
+    T = Image.new('RGBA', (W, H), (0, 0, 0, 0)); keep = L.post; L.post = T
+    L.button(txt, 72, H - (y + 70) - ph, w=pw, size=bs.size); L.post = keep; T = T.crop((int(cx - pw / 2 - 30), int(cy - ph / 2 - 30), int(cx + pw / 2 + 30), int(cy + ph / 2 + 30)))
+    r = random.Random(11); N = int(3.6 * FPS); sp = []
+    for k in range(13):  # uneven on purpose: size, place and moment all differ
+        side = r.choice('tbrlr'); u = r.random(); d = r.uniform(18, 62)
+        X, Y = {'t': (cx + (u - .5) * pw, cy - ph / 2 - d), 'b': (cx + (u - .5) * pw, cy + ph / 2 + d), 'r': (cx + pw / 2 + d, cy + (u - .5) * ph), 'l': (cx - pw / 2 - d * .6, cy + (u - .5) * ph)}[side]
+        sp.append((X, Y, r.uniform(12, 40), r.random() * 3.6, r.uniform(.35, .8)))
+
+    def frame(i):
+        t = i / FPS; im = L.post.copy(); z = 1 + .05 * _pump((t / 1.2) % 1); b = T.resize((int(T.width * z), int(T.height * z)), Image.LANCZOS)
+        im.alpha_composite(b, (int(round(cx - b.width / 2)), int(round(cy - b.height / 2)))); d = ImageDraw.Draw(im)
+        for X, Y, R, t0, life in sp:
+            u = ((t - t0) % 3.6) / life
+            if u < 1:
+                a = R * math.sin(math.pi * u)
+                d.polygon([(X + (a if j % 2 == 0 else a * .24) * math.sin(j * math.pi / 4), Y - (a if j % 2 == 0 else a * .24) * math.cos(j * math.pi / 4)) for j in range(8)], fill=hexrgb('white' if bg in ('navy', 'ink', 'teal') else 'coral'))
+        return _arr(im)
+    return N, frame
+
+
+# ---------- numbers, slides, photos, clips ----------
 def _count(s, notes):
     """A number post whose number counts up and stops."""
-    lay = s.get('layout', 'stat')
+    lay = s.get('layout') or ('stat_teal' if '$' in str(s.get('number')) else 'stat')
     if lay not in ('stat', 'stat_teal', 'payment', 'price'):
         raise BrandRuleError('A count video uses the stat, stat_teal, payment or price layout.')
     num = str(s.get('number') or ''); m = re.search(r'\d[\d,]*', num)
@@ -305,31 +688,30 @@ def _count(s, notes):
 
 
 def _slides(s, notes):
-    """Finished posts that push from one to the next: facts, a list, a review and its call to action."""
-    S = s.get('slides') or []
+    """Finished posts, one after the next: push, stack up from the bottom, or hard cut."""
+    S = [dict(q) for q in s.get('slides') or []]; change = _pick(s, 'change', ('push', 'stack', 'cut'), 'slide change')
     if not 2 <= len(S) <= 6:
         raise BrandRuleError('A slides video has 2 to 6 slides.')
+    if s.get('end_logo'):
+        for q in S:
+            q['logo'] = 'none'
     ims = []
     for q in S:
         im, n = make(q, None); notes += n; ims.append(np.asarray(im))
     if len({a.shape for a in ims}) > 1:
         raise BrandRuleError('Every slide in one video is the same size. Pick layouts of the same size.')
-    if ims[0].shape[1] != 1080:
+    H, W = ims[0].shape[:2]
+    if W != 1080:
         raise BrandRuleError('A slides video uses feed, square or story layouts.')
-    words = [len(re.findall(r'\S+', ' '.join([str(q.get(k) or '') for k in ('number', 'headline', 'sub', 'body', 'button')] +
-                                             [str(i) for i in q.get('items') or []]))) for q in S]
-    hold = [int(FPS * min(6, max(1.4, .7 + .24 * w))) for w in words]; mv = 14; W = 1080
-    if sum(hold) > 30 * FPS:
+    sc = []
+    for q, a in zip(S, ims):
+        w = len(re.findall(r'\S+', ' '.join([str(q.get(k) or '') for k in ('number', 'headline', 'sub', 'body', 'button')] + [str(i) for i in q.get('items') or []])))
+        sc.append(dict(dur=min(6, max(1.4, .7 + .24 * w)), draw=lambda t, a=a: a, bg='photo'))
+    if s.get('end_logo'):
+        sc.append(_end_scene(s.get('end_bg', 'navy'), W, H))
+    if sum(x['dur'] for x in sc) > 30:
         notes.append('This loop runs over 30 seconds. Fewer words would hold people better.')
-    plan = [(k, j) for k in range(len(S)) for j in range(hold[k] + mv)]
-
-    def frame(i):
-        k, j = plan[i]
-        if j < hold[k]:
-            return ims[k]
-        t = (j - hold[k] + 1) / (mv + 1); x = int(round(W * (4 * t ** 3 if t < .5 else 1 - (2 - 2 * t) ** 3 / 2)))
-        return np.concatenate([ims[k][:, x:], ims[(k + 1) % len(S)][:, :x]], 1)
-    return len(plan), frame
+    return _join(sc, change, W, H, notes)
 
 
 def _photo(s, notes):
@@ -380,7 +762,62 @@ def _photo(s, notes):
     return N, frame
 
 
-VIDEOS = {'dance': _dance, 'heartbeat': _heartbeat, 'pulse': _pulse, 'count': _count, 'slides': _slides, 'photo': _photo}
+def _clips(s, notes):
+    """Real phone clips, hard cut, whole in the frame above an on-brand headline panel."""
+    ff = _ffmpeg(); P = s.get('clips') or []; P = [P] if isinstance(P, str) else P; f, (W, H) = _size(s); bg = s.get('bg', 'navy'); tc, acc, hc, *_ = _set(bg)
+    if not P or len(P) > 6:
+        raise BrandRuleError('Pass clips=[...], 1 to 6 video files.')
+    if not ff:
+        raise BrandRuleError('This computer cannot read video files.')
+    sec = float(s.get('seconds') or 2)
+    if not .8 <= sec <= 15 or sec * len(P) > 60:
+        raise BrandRuleError('Each clip runs 0.8 to 15 seconds, and 60 seconds in all.')
+    L = _static(s, f, W, H, bg, 'clips'); bot = _foot(L, s, f, H); y = bot
+    if s.get('headline'):
+        st = L.fit(s['headline'], 'GoogleSansFlex-680', 96, 1.02, W - 144, H * .22, accents=L.accents()); h = ep.measure(s['headline'], st, W - 144, L.accents())
+        y = bot - h; L.text(s['headline'], st, 72, y, W - 144, tc, L.accents(), acc, hc=hc); L.post.alpha_composite(L.txt)
+    top = int((y - 56) // 2 * 2); base = _arr(L.post).copy(); n = int(sec * FPS); got = []
+    for p in P:  # the words never sit on the clip, so they can never cover a face
+        vf = f'scale={W}:{top}:force_original_aspect_ratio=decrease,pad={W}:{top}:(ow-iw)/2:(oh-ih)/2:color=0x{"%02x%02x%02x" % tuple(hexrgb(bg)[:3])},setsar=1,fps={FPS}'
+        if s.get('crop'):
+            vf = f'scale={W}:{top}:force_original_aspect_ratio=increase,crop={W}:{top},setsar=1,fps={FPS}'
+        r = subprocess.run([ff, '-v', 'error', '-i', p, '-t', str(sec), '-an', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True)
+        a = np.frombuffer(r.stdout, np.uint8)
+        if r.returncode or a.size < W * top * 3 * 12:
+            raise BrandRuleError(f'"{os.path.basename(p)}" could not be read, or is too short.')
+        got.append(a[:a.size // (W * top * 3) * W * top * 3].reshape(-1, top, W, 3)[:n])
+    plan = [(k, j) for k, g in enumerate(got) for j in range(len(g))]
+    if not s.get('crop'):
+        notes.append('Clips are shown whole. Pass crop=True to fill the space only after checking that no face is cut.')
+
+    def frame(i):
+        k, j = plan[i]; b = base.copy(); b[:top] = got[k][j]; return b
+    return len(plan), frame
+
+
+# ---------- logo and ready-made ----------
+def _logo_video(s, notes):
+    """The logo alone. Its heart beats, or its lines arrive one at a time."""
+    f, (W, H) = _size(s); bg = s.get('bg', 'navy'); style = _pick(s, 'style', ('beat', 'build'), 'logo style'); _set(bg)
+    if style == 'build':
+        return _join([_end_scene(bg, W, H)], 'cut', W, H, notes)
+    w = 860; im, lg = _solid(bg, W, H, w); x, y = (W - lg.width) // 2, (H - lg.height) // 2
+    c = {'coral': 'white', 'teal': 'white', 'mint': 'teal'}.get(bg, 'coral')
+    hw = w * .0515; hx, hy = x + w * .1615, y + lg.height * .0615  # where the heart sits in the logo files
+    big = heart(hw * 4, c); n = int(1.2 * FPS)
+
+    def frame(i):
+        z = hw * (1 + .35 * _pump(i / n)); h = big.resize((round(z), round(z * big.height / big.width)), Image.LANCZOS); o = im.copy()
+        o.alpha_composite(h, (round(hx - h.width / 2), round(hy - h.height / 2))); return _arr(o)
+    return n, frame
+
+
+READY = {'logo-heart': 'The logo heart grows in', 'elite-rows': 'Rows of Elite slide past', 'heart-wave': 'A wave runs through a field of hearts',
+         'stethoscope': 'The stethoscope swings', 'earring': 'A heart earring swings'}
+
+
+VIDEOS = {'figures': _figures, 'words': _words, 'heartbeat': _heartbeat, 'hearts': _hearts, 'count': _count, 'button': _button,
+          'slides': _slides, 'photo': _photo, 'clips': _clips, 'logo': _logo_video}
 
 
 # ---------- writing the file ----------
@@ -398,9 +835,19 @@ def _ffmpeg():
 def make_video(spec, out='loop.mp4'):
     """Build one loop. spec: dict with 'video' (see VIDEOS). Returns (path, notes)."""
     kind = spec.get('video')
+    if kind == 'ready':
+        name = _pick(spec, 'name', tuple(READY), 'ready-made loop'); out = os.path.splitext(out)[0] + '.mp4'
+        shutil.copyfile(os.path.join(ep.HERE, 'ready', name + '.mp4'), out); return out, [f'{READY[name]}. 1080 x 1350, silent.']
     if kind not in VIDEOS:
-        raise BrandRuleError(f'Unknown video "{kind}". Use one of: {", ".join(VIDEOS)}.')
+        raise BrandRuleError(f'Unknown video "{kind}". Use one of: {", ".join(VIDEOS)}, ready.')
     notes = []; s = _clean(spec, notes); n, frame = VIDEOS[kind](s, notes)
+    build = kind == 'words' and s.get('style') not in ('giant', 'swap', 'roll', 'blink', 'rows') or (kind, s.get('style')) in (('hearts', 'grid'), ('logo', 'build'))
+    if build and not s.get('end_logo'):  # open on the finished frame, so the cover is never blank
+        show = frame; frame = lambda i: show((i - 21) % n)
+    if s.get('confetti'):
+        if kind not in ('figures', 'words'):
+            raise BrandRuleError('Confetti goes on a figures or words video.')
+        h0, w0 = frame(0).shape[:2]; frame = _confetti(frame, n, w0, h0)
     stem, ext = os.path.splitext(out); ff = _ffmpeg()
     if ext.lower() != '.gif' and not ff:
         out = stem + '.gif'; ext = '.gif'
@@ -443,10 +890,17 @@ def make_video(spec, out='loop.mp4'):
             subprocess.run([ff, '-y', '-loglevel', 'error', '-stream_loop', str(loops - 1), '-i', one, '-c', 'copy',
                             '-movflags', '+faststart', out], check=True)
             os.remove(one)
+    if s.get('music') and ext.lower() != '.gif':
+        if not os.path.exists(str(s['music'])):
+            raise BrandRuleError('The music file was not found.')
+        tmp = stem + '-music.mp4'; end = n * loops / FPS
+        subprocess.run([ff, '-y', '-loglevel', 'error', '-i', out, '-stream_loop', '-1', '-i', s['music'], '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac',
+                        '-b:a', '192k', '-af', f'afade=t=out:st={max(0, end - .6):.2f}:d=0.6', '-t', f'{end:.3f}', '-movflags', '+faststart', tmp], check=True)
+        os.replace(tmp, out)
     sheet.save(stem + '-check.jpg', quality=88)
     if ext.lower() == '.gif':
         loops, W, H = 1, 540, round(540 * H / W)
-    notes.append(f'{n * loops / FPS:.1f} seconds, {W} x {H}, silent.')
+    notes.append(f'{n * loops / FPS:.1f} seconds, {W} x {H}, {"with music" if s.get("music") and ext.lower() != ".gif" else "silent"}.')
     return out, notes
 
 

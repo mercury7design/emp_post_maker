@@ -169,21 +169,4 @@ Helpers: `fits(spec)` (layouts that work for this photo), `face_proof`, `find_fa
 
 ## 11. Videos
 
-Short, silent loops built by `emp_video.py`. Every rule above applies to every frame.
-
-| video | Use | Pass |
-|---|---|---|
-| `dance` | The default. Silhouettes move on flat color, and the color changes each second | `headline`, `accent`, `figures`, `bgs` |
-| `heartbeat` | Dates, enrollment, a call to action. A heartbeat line runs into the logo heart | `headline`, `accent`, `sub`, `button`, `bg` |
-| `pulse` | Thank-yous, holidays, class pride. The logo heart beats, with a photo inside it if there is one | `headline`, `sub`, `bg`, `photo` + `faces` |
-| `count` | A number that counts up: 8 weeks, $2,500 | `number`, `headline`, `layout` (stat, stat_teal, payment, price) |
-| `slides` | Lists, reviews, questions. 2 to 6 finished posts that push from one to the next | `slides`: a list of `make()` specs of the same size |
-| `photo` | A class photo that drifts slowly closer and back | `photo`, `faces`, `headline`, `accent`, `layout` (photo, photo_top, square, story) |
-
-- **Size:** `format` is feed (4:5), square, or story (9:16, also for Reels and TikTok). `count` and `slides` take their size from the layout.
-- **Few words:** a headline of 8 words or fewer and a supporting line of 14 or fewer. The words hold still and read from the first frame, because that frame is the cover.
-- **Figures:** jump, duo, curly-hair, afro-puffs, braids, syringe, listening, heart-hands. Only these. Never draw, generate or edit a person.
-- **Backgrounds:** coral, teal, navy, ink, cream, sand, white, mint. Each one sets its own text, figure and logo colors.
-- **Calm and orderly:** one color change per second at most. No flashing, spinning, glitter or extra effects.
-- **No sound.** Mrs. Q adds a song in Instagram.
-- **Files:** MP4 to post, GIF only for texts and email.
+Read `VIDEO_RULES.md` before making any video. It is the only place video rules live.
