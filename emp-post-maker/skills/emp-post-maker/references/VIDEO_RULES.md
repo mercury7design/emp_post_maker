@@ -26,6 +26,7 @@ A video has to look like a video. In any announcement, figures, words and full-f
 
 ## Figures
 
+- One or two silhouettes per video, counting the cover. Repeat one instead of adding a third.
 - A new figure holds at least 1.5 seconds.
 - They may float up and down, slide in and stop, scroll past in a line, or trail color copies behind them.
 - A slow zoom is fine while the figure stays clear of the frame's edges.
@@ -44,6 +45,7 @@ A video has to look like a video. In any announcement, figures, words and full-f
 - The accent may switch color on the beat. The last line may swap or roll to a new one.
 - A short headline may repeat down the frame with one row lit at a time.
 - A scrolling strip of words never covers or crops the picture.
+- Friendly and warm, in EMP's voice (BRAND_RULES.md section 2). No orphans.
 - 8 words or fewer in the headline, 14 or fewer in the supporting line.
 
 ## Numbers
@@ -77,13 +79,7 @@ Loops run 2 to 4 seconds before they repeat. Several figures or slides run as lo
 
 ## Covers
 
-Every video comes with a cover for the Instagram grid, saved next to it as `<name>-cover.png`. The grid shows tall 3:4 tiles.
-
-- **One type size, always 128px,** in the same font, starting in the same spot. It never shrinks. If the words don't fit in 3 lines, shorten them with `cover_headline`, usually 2 to 5 words.
-- The type is checked before the video is made and measured again on the finished cover. A cover that fails is refused.
-- The words and the picture stay inside the middle 1080 x 1440 of the 1080 x 1920 file, because the grid cuts off the rest.
-- A cover has a headline and one picture. No supporting line, button or logo. The profile picture sits right above the grid.
-- It uses the video's colors and finished art, never a half-drawn frame. Vary `bg` from one video to the next so neighbors on the grid differ.
+Every video comes with a cover for the Instagram grid, saved next to it as `<name>-cover.png`. The cover rules are in BRAND_RULES.md section 7a, and they're the same for every post. If the headline has more than 4 words, pass a shorter `cover_headline`. The cover uses finished art, never a half-drawn frame.
 
 ## What to pass to `make_video()`
 
@@ -91,7 +87,7 @@ Every video comes with a cover for the Instagram grid, saved next to it as `<nam
 
 | video | Good for | Pass |
 |---|---|---|
-| `ad` | **The default.** Any announcement, class date, open seat, price or offer | `beats`: 2 to 4 short phrases, one idea each. The first has 1 to 5 words and lands huge. `accent` (a list), `headline` + `button` for the last call, `figures`, `bgs`. It is story size unless `format` says otherwise |
+| `ad` | **The default.** Any announcement, class date, open seat, price or offer | `beats`: 2 to 4 short phrases, one idea each. The first has 1 to 4 words and lands huge. `accent` (a list), `headline` + `button` for the last call, `figures`, `bgs`. It is story size unless `format` says otherwise |
 | `figures` | One message with silhouettes | `headline`, `accent`, `figures` (jump, duo, curly-hair, syringe, heart-hands), `bgs`, `move` (still, float, slide, trail, instrument, zoom, row), `change` (heart, cut, wipe, fade), `end_logo` |
 | `words` | A plain message | `headline`, `accent`, `bg`, `style` (word, type, lines, giant, swap, roll, blink, rows), `swaps` for swap and roll, `end_logo` |
 | `heartbeat` | A quiet background loop, never an announcement | `headline`, `accent`, `sub`, `button`, `bg`, `style` (draw, scroll) |

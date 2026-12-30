@@ -190,6 +190,42 @@ def has_emoji(text, hearts=True):
     return bool(EMOJI.search(re.sub('[\u2764\u2665]\uFE0F?', '', text) if hearts else text))
 
 
+TEXT_KEYS = ('headline', 'sub', 'body', 'button', 'accent', 'items', 'beats', 'swaps', 'name', 'cite', 'cover_headline', 'cover_accent')
+VOICE = [(r'unlock|elevate|embark|journey|game.changer|in today.s world|leverag\w*|comprehensive|streamlined?|robust|ensures?|facilitate\w*|utiliz\w*|in order to|it is important',
+          'sounds like a robot. Say it the way Mrs. Q would say it to a friend'),
+         (r'(students?|you|applicants?|enrollees) must|prospective|applicants?|EMP requires|requirements? (?:is|are)', 'sounds like a policy. Talk to "you" and make it an invitation'),
+         (r'guarantee[ds]?|job placement|career support', 'is a promise the school does not make'),
+         (r'not just|more than just|(?:is|it|this|that)(?:n.t|.s not| is not) [^.!?]{2,40}[,.;] (?:it|this|that).s', 'is contrast phrasing. Just say what it is')]
+
+
+def friendly(spec):
+    """Tidies typed quotes into real ones, and refuses words that don't sound like EMP. Reviews keep their own words."""
+    s = dict(spec); curl = lambda t: re.sub(r'"', '”', re.sub(r'(^|[\s(])"', r'\1“', t.replace("'", '’')))
+    for k in TEXT_KEYS:
+        v = s.get(k)
+        if isinstance(v, str):
+            s[k] = curl(v)
+        elif isinstance(v, (list, tuple)):
+            s[k] = [curl(x) if isinstance(x, str) else x for x in v]
+    if s.get('slides'):
+        s['slides'] = [friendly(q) for q in s['slides']]
+    if not str(s.get('layout', '')).startswith('review'):
+        for k in TEXT_KEYS:
+            for t in [s[k]] if isinstance(s.get(k), str) else s.get(k) or []:
+                if k in ('name', 'cite') or not isinstance(t, str):
+                    continue
+                if '—' in t:
+                    raise BrandRuleError(f'"{t}" has a long dash. Use a period or a comma.')
+                caps = re.findall(r'[A-Za-z]{2,}', t)
+                if len(caps) > 1 and all(w.isupper() for w in caps):
+                    raise BrandRuleError(f'"{t}" is all caps. EMP never shouts: use Title Case.')
+                for pat, why in VOICE:
+                    m = re.search(r'\b(?:' + pat + r')(?!\w)', t, re.I)
+                    if m:
+                        raise BrandRuleError(f'"{m.group()}" {why}.')
+    return s
+
+
 def shape_img(points, box, width, color, ss=4):
     bx, by, bw, bh = box
     w, h = max(1, int(round(width))), max(1, int(round(width * bh / bw)))
@@ -267,17 +303,61 @@ def wrap(words, st, maxw):
     return lines
 
 
+SMALL = {'a', 'an', 'the', 'and', 'or', 'of', 'in', 'on', 'to', 'for', 'with', 'at', 'by', 'your', 'our', 'my', 'we', 'i', 'is', 'mrs.', '&'}
+MONTH = re.compile(r'(jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?$', re.I)
+_bal = {}
+
+
 def balanced(words, st, maxw):
-    """Fewest lines that fit, then the narrowest width with that many lines (text-wrap: balance)."""
-    n = len(wrap(words, st, maxw))
-    lo, hi = 0.0, maxw
-    for _ in range(22):
-        mid = (lo + hi) / 2
-        if len(wrap(words, st, mid)) <= n and all(st.wlen(w[0]) <= mid for w in words):
-            hi = mid
-        else:
-            lo = mid
-    return wrap(words, st, hi)
+    """Fewest lines that fit, broken so they come out even (text-wrap: balance). Never leaves one short word alone on the
+    last line: it adds a line if it must, and refuses the words if nothing works. Keeps "January 12", "8 Weeks" and
+    "Mrs. Q" together, and doesn't end a line on a small word like "to" when it can help it."""
+    key = (tuple(words), st.f.path, st.size, st.tr, st.hs, maxw)
+    if key in _bal:
+        return _bal[key]
+    n = len(wrap(words, st, maxw)); m = len(words)
+    if n < 2 or m < 2:
+        return wrap(words, st, maxw)
+    wl = [st.wlen(w[0]) for w in words]; txt = [w[0] for w in words]; pre = [0]
+    for w in wl:
+        pre.append(pre[-1] + w)
+    count = [len(t.split()) for t in txt]; found = None
+    for lines in (n, n + 1):
+        if lines > m:
+            break
+        avg = (pre[-1] + st.space * (m - lines)) / lines
+
+        def cost(a, b):
+            w = pre[b] - pre[a] + st.space * (b - a - 1)
+            if w > maxw and b - a > 1:
+                return None
+            c = ((w - avg) / avg) ** 2
+            if b < m:
+                x, y = txt[b - 1], txt[b]
+                if x.lower() in SMALL:
+                    c += .12
+                if re.search(r'\d$', x) and re.match(r'(weeks?|hours?|students?|seats?|spots?|days?)\b', y, re.I) or \
+                        MONTH.match(x) and re.match(r'\d', y) or x == 'Mrs.':
+                    c += 1
+            elif a and sum(count[a:]) == 1 and max(count[:a] + [a]) > 1 and w < .75 * avg:
+                c += 100
+            return c
+        best = {(0, 0): (0, ())}
+        for k in range(1, lines + 1):
+            for b in range(k, m + 1):
+                for a in range(k - 1, b):
+                    if (k - 1, a) in best:
+                        c = cost(a, b)
+                        if c is not None and ((k, b) not in best or best[k - 1, a][0] + c < best[k, b][0]):
+                            best[k, b] = (best[k - 1, a][0] + c, best[k - 1, a][1] + ((a, b),))
+        if (lines, m) in best and (found is None or best[lines, m][0] < found[0]):
+            found = best[lines, m]
+        if found and found[0] < 100:
+            break
+    if not found or found[0] >= 100 and m > 2:
+        raise BrandRuleError(f'"{" ".join(txt)}" leaves one word alone on its last line. Add, cut or swap a word.')
+    _bal[key] = [list(words[a:b]) for a, b in found[1]]
+    return _bal[key]
 
 
 def line_w(line, st):
@@ -670,6 +750,11 @@ def _check(c, notes):
 
 def make(spec, out='post.png'):
     """Build one post. spec: dict (see ALL_LAYOUTS and BASE). Returns (path, notes); with out=None, (image, notes)."""
+    spec = friendly(spec); lay = spec.get('layout', 'photo')
+    size = LAB[lay][0] if lay in LAB else FORMATS.get(spec.get('format') or LAYOUTS.get(lay, {}).get('format', 'feed'))
+    if out and size == FORMATS['feed']:
+        raise BrandRuleError('Every Instagram post opens with a cover, so all of them match in the grid. Use post(cover, slides=[...], out=...) '
+                             'from emp_video, with this layout as one of the slides.')
     try:
         return _make(spec, out)
     except FaceClash as e:
@@ -932,6 +1017,8 @@ def _make(spec, out):
     tb0 = txt.getbbox()
     if tb0 and (tb0[2] > W - 8 or tb0[0] < 8):
         raise BrandRuleError('The text runs off the edge of the post. Shorten it.')
+    if tb0 and tb0[3] > H - 24:
+        raise BrandRuleError('There are too many words for this layout. Shorten them, or drop the supporting line.')
 
     # text must never run into the logo
     tb = txt.getbbox()

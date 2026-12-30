@@ -12,6 +12,12 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 ## 2. Voice
 
 - Warm, encouraging, professional, proud of students, upbeat.
+- Friendly first. Talk to "you", the way Mrs. Q talks to a friend who's nervous about starting. Assume they can do it.
+- Simple words, short sentences, contractions ("you'll", "we're", "let's"). One idea per sentence.
+- Invite, don't push. "Come Say Hi!", "Join Us January 12", "Rooting for You!", "This Seat's for You!"
+- No policy voice ("students must", "applicants", "requirements are"). No promises about jobs, and no "career support".
+- Before and after: "Enrollment Now Open" becomes "Come Join Us!" · "No Prior Experience Required" becomes "New Here? Welcome!" · "Students must complete an externship" becomes "You'll finish with a real externship."
+- The script refuses robot words, policy voice, job promises, long dashes, contrast phrasing and all caps. Reviews keep their own words.
 - Mix "we" (the school) and "I" (Mrs. Q).
 - Never use contrast phrasing ("It's not X, it's Y"; "Not just X, but Y").
 - Never sound obviously AI-written: no "Unlock", "Elevate", "Embark", "journey", "game-changer", "In today's world", no stacks of three adjectives, no em-dash chains.
@@ -52,6 +58,8 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 - **Text on photos:** a soft ink shadow (45%, 2px down, 13px blur).
 - Only these two fonts. Never another font, never all caps.
 
+- **No orphans, ever.** One short word never sits alone on the last line. The script breaks every line of text evenly and keeps "January 12", "8 Weeks" and "Mrs. Q" together. If it says a word is left alone, add, cut or swap a word. Never force a line break.
+
 ## 5. Logo
 
 - 11 approved versions: cream, white, navy, ink, coral (all white), teal, mint, sand, one-white, one-coral, and teal-white (white words with the coral heart, the default on teal backgrounds). Use only the files; never redraw, recolor, stretch, rotate, outline or add effects.
@@ -85,6 +93,17 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 - Button on a stat post: fine, with at least 60px between it and the logo.
 - Collages (two or more photos) and layouts not in the catalog are allowed if they follow every rule here. Build them with Pillow using the same fonts, colors and logo files, then tell Mrs. Q which rules you followed.
 
+## 7a. Covers: what the Instagram grid shows
+
+Every Instagram post opens with a cover, whether it's a video, a photo, a carousel or a single picture. `make_video()` saves one next to the video. `post()` makes one as the first picture. The script won't save a 4:5 layout on its own.
+
+- **One type size on every cover, always 176px,** in the same font, starting in the same spot. It never shrinks. If the words don't fit, use fewer.
+- **1 to 4 short words,** in 3 lines or fewer. "One Seat Left". "Rooting for You!"
+- **One block of text and one picture.** No supporting line, button, small print or second text. Details go in the video, on the next slide or in the caption.
+- **No logo, or the big logo alone** (`logo_only=True`). Never a small logo in a corner. Use the big logo cover about once every 9 posts.
+- The script draws the words again at the locked size, compares them, and refuses a cover that doesn't match. Run `check_covers([...])` on the finished files.
+- **One or two silhouettes per post, counting the cover.** Many posts need none: use a photo, the heart, the heartbeat line or the 8 hearts. Don't use the same silhouette or background as either of the last two posts.
+
 ## 8. Photos
 
 - Her own class and student photos first. Stock photos and AI-generated people are allowed. Screenshots (a review, a text) on a brand background are allowed.
@@ -102,6 +121,8 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 
 ## 9. Layout catalog (what to pass as `layout`)
 
+The 1080 × 1350 layouts are slides 2 and up. The cover always comes first (7a).
+
 | layout | Size | Use |
 |---|---|---|
 | `photo` | 1080 × 1350 | Default Instagram feed post: photo, navy gradient from the bottom, text bottom-left, logo card top-left |
@@ -109,7 +130,6 @@ This is the rulebook for every image the EMP Post Maker GPT makes. Every post is
 | `square` | 1080 × 1080 | Facebook, LinkedIn, Google |
 | `story` | 1080 × 1920 | Instagram/Facebook story, Reel cover (ink card) |
 | `story_text` | 1080 × 1920 | Story with no photo (navy) |
-| `carousel_cover` | 1080 × 1350 | First slide; pass `counter` "1 / 6"; no button |
 | `carousel_slide` | 1080 × 1350 | Inside slides: cream, coral bar, `counter` "2 / 6" |
 | `review` | 1080 × 1350 | Google review quote, 5 stars; `headline` = the quote, `sub` = "Name, Class of YYYY · Google review", `avatar` = photo path or the first initial |
 | `stat` | 1080 × 1350 | One big `number` in coral + headline |
@@ -155,13 +175,15 @@ bg: cream|white|navy|ink|coral|teal|mint|sand (flat posts)     split + panel: ph
 overlay: navy|teal|ink|tint|none   overlay_from: bottom|top|left
 text_pos: bottom|top|center        align: left|center|right    lift: px to raise bottom text
 text_color, accent_color: color names, only where the rules allow
-logo: card|bare|none   logo_version: one of the 12   logo_corner: tl|tr|bl|br|tc|bc|cc
+logo (not on covers): card|bare|none   logo_version: one of the 12   logo_corner: tl|tr|bl|br|tc|bc|cc
 logo_width (px)        card_border, card_shadow: True|False
 bar: coral|teal        stars: 5 (reviews)   stars_top: True (any post)
 hearts: "scatter"      big_heart: 0.15–0.3 (opacity)
 filter: "brighten", "warm", "bw" (comma-separated)
 headline_size, sub_size: px, only to fix a fit problem
 ```
+
+`post(cover, slides, out)` builds an Instagram post. The cover takes `headline`, `accent`, `bg`, and one picture: `figure` (jump, duo, curly-hair, syringe, heart-hands), `photo` + `faces`, `art` (heartbeat, weeks), or nothing for the big heart. Slides are layouts from section 9, and you can leave them out.
 
 Helpers: `fits(spec)` (layouts that work for this photo), `face_proof`, `find_faces`, `extend_prep`, `extend_finish`.
 
