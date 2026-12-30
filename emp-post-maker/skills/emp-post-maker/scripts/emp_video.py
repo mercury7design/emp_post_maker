@@ -80,7 +80,7 @@ def _clean(s, notes):
     if len(re.findall(r'\S+', s.get('sub') or '')) > 14:
         raise BrandRuleError('The supporting line on a video has 14 words or fewer. Move the rest to the caption.')
     a = s.get('accent')
-    if isinstance(a, (list, tuple)) and len(a) > 2:
+    if isinstance(a, (list, tuple)) and len(a) > (2 if s.get('video') != 'ad' else 6):
         raise BrandRuleError('At most two accent phrases in one headline.')
     return s
 
@@ -152,7 +152,7 @@ def _join(scenes, change, W, H, notes):
     T = {'cut': 0, 'heart': 1.3, 'wipe': .6, 'fade': .8, 'push': .5, 'stack': .5}[change]
     n = len(scenes); how = []
     for k in range(n):
-        a, b = scenes[k]['bg'], scenes[(k + 1) % n]['bg']; h = change
+        a, b = scenes[k]['bg'], scenes[(k + 1) % n]['bg']; h = scenes[k].get('next', change)
         if h == 'heart' and (b not in OPENS or a == b or (b == 'coral' and a in ('teal', 'mint'))):
             h = 'cut' if a == b else 'wipe'
             if a != b:
@@ -637,7 +637,7 @@ def _button(s, notes):
             raise BrandRuleError('The button text is too long to fit. Shorten it.')
     pw, ph = bs.f.getlength(txt) + 2.8 * bs.size, bs.size * 2.8; sb = Style('MozillaText-460', 46, 1.34, .0125); sub = s.get('sub') or ''
     sh = ep.measure(sub, sb, W - 144) + 26 if sub else 0
-    st = L.fit(s['headline'], 'GoogleSansFlex-680', 150, 1.02, W - 144, bot - y - ph - sh - 150, accents=L.accents()); h = ep.measure(s['headline'], st, W - 144, L.accents())
+    st = L.fit(s['headline'], 'GoogleSansFlex-680', 200 if f == 'story' else 150, 1.02, W - 144, bot - y - ph - sh - 150, accents=L.accents()); h = ep.measure(s['headline'], st, W - 144, L.accents())
     y += (bot - y - h - sh - 70 - ph) / 2
     y += L.text(s['headline'], st, 72, y, W - 144, tc, L.accents(), acc, hc=hc)
     if sub:
@@ -817,7 +817,51 @@ READY = {'logo-heart': 'The logo heart grows in', 'elite-rows': 'Rows of Elite s
          'stethoscope': 'The stethoscope swings', 'earring': 'A heart earring swings'}
 
 
-VIDEOS = {'figures': _figures, 'words': _words, 'heartbeat': _heartbeat, 'hearts': _hearts, 'count': _count, 'button': _button,
+# ---------- the ad: the default for any announcement ----------
+def _stack_scene(text, accents, bg, W, H, f):
+    """A few words, as big as the frame allows, landing one at a time."""
+    tc, acc, *_ = _set(bg); ws = ep.tokens(text, [])[0]; top, bot = SAFE[f]; room = H - top - bot
+    if not 1 <= len(ws) <= 5:
+        raise BrandRuleError(f'"{text}" is the first beat, so it has 1 to 5 words, like "One Seat Left".')
+    size = min(room / len(ws) / .98, 460)
+    while max(Style('GoogleSansFlex-680', size, 1).f.getlength(w) for w, _ in ws) > W - 144:
+        size *= .97
+    st = Style('GoogleSansFlex-680', size, 1); lead = min(room / len(ws), size * .98); y0 = top + (room - lead * len(ws)) / 2 + size * .84
+    im = Image.new('RGB', (W, H), hexrgb(bg)[:3]); fr = []; cols = ep.color_map(ep.tokens(text, [])[1], tc, accents, acc)
+    for j, (w, i) in enumerate(ws):
+        ImageDraw.Draw(im).text((72, y0 + j * lead), w, font=st.f, fill=hexrgb(cols[i]), anchor='ls'); fr.append(np.asarray(im).copy())
+    return dict(dur=.34 * len(ws) + 1.0, draw=lambda t: fr[min(len(fr) - 1, max(0, int(t / .34 + 1e-6)))], bg=bg)
+
+
+def _ad(s, notes):
+    """Big words land, figures slide in and the color opens, the button pulses, the logo closes. Something always changes."""
+    f, (W, H) = _size(s, 'story'); beats = s.get('beats') or []; figs = s.get('figures') or ['duo', 'jump', 'curly-hair']; bgs = s.get('bgs') or ['coral', 'teal', 'cream', 'coral']
+    figs = [figs] if isinstance(figs, str) else list(figs); acc = s.get('accent') or []; acc = [acc] if isinstance(acc, str) else list(acc)
+    if not isinstance(beats, (list, tuple)) or not 2 <= len(beats) <= 4:
+        raise BrandRuleError('An ad has beats=[...]: 2 to 4 short phrases, one idea each, like ["One Seat Left", "January 12 Class", "8 Weeks to CCMA-Ready"].')
+    if any(len(re.findall(r'\S+', b)) > 6 for b in beats):
+        raise BrandRuleError('Each beat of an ad has 6 words or fewer.')
+    if len(set(bgs[:len(beats)])) < min(3, len(beats)):
+        raise BrandRuleError('Each beat of an ad has its own background color.')
+    beats = [no_emoji(b, True) for b in beats]; one = lambda b: [a for a in acc if a.lower() in b.lower()]
+    sc = [_stack_scene(beats[0], one(beats[0]), bgs[0], W, H, f)]
+    for k, b in enumerate(beats[1:]):
+        q = dict(s, headline=b, accent=one(b)); fig = figs[k % len(figs)]; bg = bgs[(k + 1) % len(bgs)]
+        if k % 2:
+            sc.append(_figure_scene(q, f, W, H, fig, bg, 'trail', 2.4, False)); continue
+        sc.append(dict(_figure_scene(q, f, W, H, fig, bg, 'slide', 1.5, False), next='cut'))  # slides in, then the color cuts around it
+        sc.append(dict(_figure_scene(q, f, W, H, fig, 'navy' if bg != 'navy' else 'coral', 'still', .6, False), next='cut'))
+        sc.append(_figure_scene(q, f, W, H, fig, bg, 'still', .5, False))
+    sc[0]['next'] = 'cut'
+    if s.get('button'):
+        bb = s.get('button_bg', 'navy'); n, fr = _button(dict(s, headline=s.get('headline') or beats[0], accent=one(s.get('headline') or beats[0]), format=f, bg=bb, logo='none', sub=''), notes)
+        sc.append(dict(dur=2.4, draw=lambda t: fr(int(round(t * FPS)) % n), bg=bb))
+    sc[-1]['next'] = 'cut'
+    end = s.get('end_bg', 'cream'); sc.append(dict(_end_scene(end, W, H), dur=1.6, next='cut'))
+    return _join(sc, 'heart', W, H, [])
+
+
+VIDEOS = {'ad': _ad, 'figures': _figures, 'words': _words, 'heartbeat': _heartbeat, 'hearts': _hearts, 'count': _count, 'button': _button,
           'slides': _slides, 'photo': _photo, 'clips': _clips, 'logo': _logo_video}
 
 
@@ -837,6 +881,8 @@ def _cover_words(s, kind):
         return no_emoji(t, True), [x for x in a if x and x.lower() in t.lower()]
     src = (s.get('slides') or [{}])[0] if kind == 'slides' else s; t = src.get('headline') or ''; a = src.get('accent') or []
     a = [a] if isinstance(a, str) else list(a)
+    if kind == 'ad' and s.get('beats'):
+        t = s['beats'][0]; a = [x for x in a if x.lower() in t.lower()]
     if kind == 'hearts' and s.get('style') == 'weeks' and not t:
         t = '8 Weeks to CCMA-Ready'
     if src.get('number'):
@@ -869,7 +915,7 @@ def cover(spec, out='cover.png'):
         Image.fromarray(a).save(out); return out, ['The cover has no words, like the loop.']
     text, acc = _cover_words(s, kind); st = _cover_type(text, acc)
     bg = s.get('cover_bg') or s.get('bg') or (s.get('bgs') or [None])[0] or \
-        {'figures': 'coral', 'hearts': {'spin': 'navy', 'weeks': 'navy', 'hands': 'cream'}.get(s.get('style'), 'coral')}.get(kind, 'navy')
+        {'figures': 'coral', 'ad': 'coral', 'hearts': {'spin': 'navy', 'weeks': 'navy', 'hands': 'cream'}.get(s.get('style'), 'coral')}.get(kind, 'navy')
     bg = bg if isinstance(bg, str) else bg[0]
     if s.get('photo') and kind == 'photo' and bg == 'photo':
         bg = 'navy'
@@ -882,7 +928,7 @@ def cover(spec, out='cover.png'):
         ep.text_block(L.txt, text, st, 72, COVER_TOP, W - 144, 'left', tc, acc, ac, hc)
     photo = s.get('photo') or ((s.get('slides') or [{}])[0].get('photo') if kind == 'slides' else None)
     faces = s.get('faces') if s.get('photo') else (s.get('slides') or [{}])[0].get('faces')
-    fig = s.get('cover_figure') or ((s['figures'] if isinstance(s.get('figures'), str) else (s.get('figures') or ['jump'])[0]) if kind == 'figures' else
+    fig = s.get('cover_figure') or ((s['figures'] if isinstance(s.get('figures'), str) else (s.get('figures') or ['duo' if kind == 'ad' else 'jump'])[0]) if kind in ('figures', 'ad') else
                                     'heart-hands' if kind == 'hearts' and s.get('style') in ('hands', 'float') else None)
     top = COVER_ART; ph = GRID[1] - top; done = False
     if photo and not s.get('cover_figure'):
@@ -989,6 +1035,10 @@ def make_video(spec, out='loop.mp4'):
         notes.append('This computer has no video encoder, so this is a GIF. Instagram needs an MP4.')
     first = frame(0); H, W = first.shape[:2]
     pick = {round(k * n / 6): k for k in range(6)}
+    small = lambda i: np.asarray(Image.fromarray(frame(i)).resize((108, round(108 * H / W)), Image.BOX)).astype(int)
+    still = small(0); moved = max((np.abs(small(round(k * n / 12) % n) - still).max(2) > 24).mean() for k in range(1, 12))
+    if moved < .15:
+        notes.append(f'QUIET: only {moved:.0%} of the frame ever changes, so this reads as a still post. If she asked for a video, make an ad instead.')
     sheet = Image.new('RGB', (6 * 300, round(300 * H / W)))
     # Instagram wants 3 seconds or more, so short loops repeat inside the file
     loops = max(1, int(spec.get('loops') or math.ceil(6 * FPS / n)))

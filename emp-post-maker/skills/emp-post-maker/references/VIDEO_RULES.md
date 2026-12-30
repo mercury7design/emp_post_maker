@@ -6,6 +6,8 @@ The only place EMP video rules live. Theo judged 74 kinds of movement one at a t
 
 Hold the pose. One thing moves: the heart, the color, the words or the instrument.
 
+A video has to look like a video. In any announcement, figures, words and full-frame color change every second or two. A still post with one small moving part is not enough. If the maker's notes say QUIET, make an `ad`.
+
 ## Never
 
 - Figures swaying, squashing, stretching, bouncing, flipping, or snapping between two poses
@@ -89,9 +91,10 @@ Every video comes with a cover for the Instagram grid, saved next to it as `<nam
 
 | video | Good for | Pass |
 |---|---|---|
-| `figures` | The default | `headline`, `accent`, `figures` (jump, duo, curly-hair, syringe, heart-hands), `bgs`, `move` (still, float, slide, trail, instrument, zoom, row), `change` (heart, cut, wipe, fade), `end_logo` |
+| `ad` | **The default.** Any announcement, class date, open seat, price or offer | `beats`: 2 to 4 short phrases, one idea each. The first has 1 to 5 words and lands huge. `accent` (a list), `headline` + `button` for the last call, `figures`, `bgs`. It is story size unless `format` says otherwise |
+| `figures` | One message with silhouettes | `headline`, `accent`, `figures` (jump, duo, curly-hair, syringe, heart-hands), `bgs`, `move` (still, float, slide, trail, instrument, zoom, row), `change` (heart, cut, wipe, fade), `end_logo` |
 | `words` | A plain message | `headline`, `accent`, `bg`, `style` (word, type, lines, giant, swap, roll, blink, rows), `swaps` for swap and roll, `end_logo` |
-| `heartbeat` | Dates, enrollment | `headline`, `accent`, `sub`, `button`, `bg`, `style` (draw, scroll) |
+| `heartbeat` | A quiet background loop, never an announcement | `headline`, `accent`, `sub`, `button`, `bg`, `style` (draw, scroll) |
 | `hearts` | Thank-yous, holidays, class pride | `headline`, `bg`, `style` (beat, float, grid, weeks, spin, hands), or `photo` + `faces` for a photo in the heart |
 | `count` | 8 weeks, $2,500 | `number`, `headline`, `layout` (stat, stat_teal, payment, price) |
 | `button` | A call to action | `headline`, `accent`, `sub`, `button`, `bg` |
