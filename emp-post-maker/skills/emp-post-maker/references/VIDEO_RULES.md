@@ -92,7 +92,7 @@ Loops run 2 to 4 seconds before they repeat. Several figures or slides run as lo
 
 Every video comes with two covers to pick from, saved next to it as `<name>-cover-1.png` and `<name>-cover-2.png`. The cover rules are in BRAND_RULES.md section 7a, and they're the same for every post. If the headline has more than 4 words, pass a shorter `cover_headline`. Covers use finished art, never a half-drawn frame.
 
-For anyone talking, pick the most flattering still first. Open `cover_moments('in.mp4', 'moments.jpg')`, choose, and pass `cover_at` (seconds) with `faces` for that frame. The maker won't guess a moment for a talking video. With a face box it cuts the person out by itself, which is Theo's favorite kind of cover. When there are three good moments of the same person, use `cover_look='three'` or `'three-strips'` with `cover_stills`. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`.
+For anyone talking, pick the most flattering still first. Open `cover_moments('in.mp4', 'moments.jpg')`, choose, and pass `cover_at` (seconds) with `faces` for that frame. The maker won't guess a moment for a talking video. With a face box it cuts the person out by itself, which is Theo's favorite kind of cover. A photo in a rounded frame is the last resort. When there are three good moments of the same person, use `cover_look='three'` or `'three-strips'` with `cover_stills`. Give the second cover its own moment with `cover_2={'cover_at': 12, 'faces': [...]}`.
 
 ## What to pass to `make_video()`
 

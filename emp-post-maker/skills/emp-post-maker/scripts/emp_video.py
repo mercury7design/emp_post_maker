@@ -1016,7 +1016,7 @@ HEART_W = 930                 # a heart on a cover, so its sides stay 75px clear
 HEART_WORDS = 990             # a heart with only words in it, 45px clear of the sides
 HEART_PAD = 28                # the least room between words and the edge of the heart around them
 LOOKS = {'top': ('cutout', 'two-colors', 'outline', 'heart-behind', 'heart-pop', 'repeat-word'),  # what a cover of one person picks from by itself,
-         'bottom': ('cutout', 'photo', 'frame', 'heart')}                                         # so posts don't all look alike
+         'bottom': ('cutout', 'photo', 'heart-pop', 'heart')}                                     # so posts don't all look alike. Never a frame: Theo wants it as a last resort
 CUTS = ('cutout', 'two-colors', 'outline', 'repeat-word', 'heart-behind', 'heart-pop')
 TRIOS = ('three', 'three-strips')
 WORDY = ('words', 'heart-words')
@@ -1184,7 +1184,7 @@ class _Person:
         if a[:3].any():
             raise CannotCut('The top of the hair is cut off in this picture.')
         l, r = int(max(0, self.x0 - self.fh)), int(self.x1 + self.fh); self.hair = max(0, self.y0 - np.argmax(a[:, l:r].any(1))) / self.fh  # in face-heights
-        side = [np.flatnonzero(a[:, c].any(1)) for c in (slice(0, 3), slice(-3, None))]; self.sides = [q[0] if len(q) else a.shape[0] for q in side]
+        side = [np.flatnonzero(a[:, c].any(1)) for c in (slice(0, 3), slice(-3, None))]; self.sides = [q[0] if len(q) else a.shape[0] for q in side]; self.a = a
 
     def box(self, size, cx, chin):
         s = size / self.fh; return s, cx - (self.x0 + self.x1) / 2 * s, chin - self.y1 * s
@@ -1197,6 +1197,14 @@ class _Person:
         if x + self.im.width * s < W:
             c.append((self.sides[1] - self.y1) / self.fh)
         return y + self.im.height * s, min(c)
+
+    def seam(self, size, cx, chin, al):
+        """How much of the camera's own cut would show inside the mask al: pixels beside the face, beside the shoulders, and along the bottom."""
+        s, x, y = self.box(size, cx, chin); H, W = al.shape; h, w = self.a.shape; up = down = 0; Y = np.round(y + np.arange(h) * s).astype(int); X = np.round(x + np.arange(w) * s).astype(int)
+        for c, q in ((2, X[0] + 3), (w - 3, X[-1] - 3)):
+            if 0 <= q < W:
+                v = Y[self.a[:, c] & (Y >= 0) & (Y < H)]; v = v[al[v, q]]; up += (v < chin + .1 * size).sum() * s; down += (v >= chin + .1 * size).sum() * s
+        q = Y[-1]; X = X[(X >= 0) & (X < W)]; return up, down, (al[q, X].sum() * s if q < H else 0)
 
     def draw(self, W, H, size, cx, chin, soft=0):
         """soft: the camera's cut through a shoulder melts away over this many pixels."""
@@ -1282,10 +1290,10 @@ def cover(spec, out='cover.png'):
         raise BrandRuleError(f'The look {look} needs a photo or a clip of a person, and no figure.')
     if person and not fig and look is None:
         from zlib import crc32
-        one = len(faces if photo else s.get('faces') or []) == 1; pool = [q for q in LOOKS[where] if one or q not in CUTS] or ['photo', 'frame', 'heart']
+        one = len(faces if photo else s.get('faces') or []) == 1; pool = [q for q in LOOKS[where] if one or q not in CUTS] or ['photo', 'heart']
         pool = [q for q in pool if (q != 'repeat-word' or len(lines) == 1) and (q != 'outline' or bg in ('coral', 'teal', 'navy', 'ink'))]
         look = ('three', 'three-strips')[crc32(text.encode()) % 2] if s.get('cover_stills') else pool[crc32(text.encode()) % len(pool)]
-    if where == 'bottom' and (FIGURES.get(fig) in ('portrait', 'hands') or look in ('heart-behind', 'heart-pop', 'repeat-word')):
+    if where == 'bottom' and (FIGURES.get(fig) in ('portrait', 'hands') or look in ('heart-behind', 'repeat-word')):
         where = 'top'; notes.append('This picture runs off the bottom, so its words stay at the top.')
     if where == 'top' and look == 'three':
         where = 'bottom'
@@ -1303,7 +1311,7 @@ def cover(spec, out='cover.png'):
             slim = [0] * 9
         if len(slim) <= COVER_LINES and max(st.wlen(' '.join(q[0] for q in ln)) for ln in slim) <= COVER_ICON - 72:
             lines = slim
-        elif FIGURES.get(fig) not in ('portrait', 'hands') and look not in ('heart-behind', 'heart-pop', 'repeat-word', 'outline'):
+        elif FIGURES.get(fig) not in ('portrait', 'hands') and look not in ('heart-behind', 'repeat-word', 'outline'):
             where = 'bottom'; notes.append("The first line would reach Instagram's icon in the top right corner, so the words sit at the bottom.")
     y0, top, bot = _words_at(where, len(lines), st) if text else (COVER_TOP, GRID[0] + 64, GRID[1]); ph = bot - top; done = False
     last = y0 + (len(lines) - 1) * st.line_h() + st.baseline() if text else GRID[0] - 30; solid = round(y0 + st.baseline() - 8) if text else H + COVER_FADE; C = COVER[0]
@@ -1322,21 +1330,42 @@ def cover(spec, out='cover.png'):
     def solo(P):
         """One cutout: how big, where, and how its bottom ends. Raises CannotCut when it can't look right."""
         im = back.copy(); bot = where == 'bottom'; hearts = look in ('heart-behind', 'heart-pop'); hi = GRID[0] + 40 if bot else last + HAIR_GAP; hw = 0
+        if look == 'heart-pop' and bot:
+            hi = GRID[0] + 20
         if hearts:
-            hy = last + 90; hw = min(HEART_W, (GRID[1] - 40 - hy) * 47.67 / 45.346); m = heart(hw, 'cream' if bg == 'coral' or look == 'heart-pop' and bg not in ('cream', 'sand', 'white', 'mint') else 'coral'); cy = hy + m.height / 2
-            im.alpha_composite(m, ((W - m.width) // 2, round(hy)))
-        chin = solid - COVER_FADE + 20 if bot else cy + 90 if look == 'heart-pop' else 1345
+            hy, hz = (GRID[0] + 90, y0 + st.baseline() - .723 * COVER_TYPE - 70) if bot else (last + 90, GRID[1] - 40); hw = min(HEART_W, (hz - hy) * 47.67 / 45.346)
+            hc2 = 'cream' if bg == 'coral' or look == 'heart-pop' and bg == 'teal' else 'coral'
+        if look == 'heart-pop':  # the person stands in front of the heart above its middle and inside it below, which hides a tight picture's edges
+            best = None
+            for w, rise in ((hw, -70), (hw * .9, -70), (hw * .9, 60)):
+                m = heart(w, hc2); my = hy + (hz - hy - m.height) * (1 if bot else 0); cy = my + m.height / 2; al = Image.new('L', (W, H), 0); al.paste(m.getchannel('A'), ((W - m.width) // 2, round(my)))
+                ImageDraw.Draw(al).rectangle((0, 0, W, cy + rise), fill=255); inside = np.asarray(al) > 128
+                for size in range(min(FACE[1] + 40, int(P.soft)), FACE[0] - 41, -10):
+                    for q in range(round(cy + 30), round(cy + 131), 20):
+                        if q - size * (1 + P.hair) < hi:
+                            continue
+                        for dx in range(-150, 151, 10):
+                            up, down, low = P.seam(size, W / 2 + dx, q, inside)
+                            if up > 25 or low > 12:
+                                continue
+                            c = down * 2 + up * 4 + abs(dx) + abs(q - cy - 90) + (FACE[1] - size) * .6
+                            if best is None or c < best[0]:
+                                best = c, size, dx, q, m, my, al, down
+                if best:
+                    break
+            if best is None:
+                raise CannotCut('This picture is too tight for a cutout.')
+            _, size, dx, q, m, my, al, down = best; im.alpha_composite(m, ((W - m.width) // 2, round(my))); A = P.draw(W, H, size, W / 2 + dx, q, 50 if down > 12 else 0)
+            A.putalpha(ImageChops.multiply(A.getchannel('A'), al)); im.alpha_composite(A); return im
+        if hearts:
+            m = heart(hw, hc2); im.alpha_composite(m, ((W - m.width) // 2, round(hy)))
+        chin = solid - COVER_FADE + 20 if bot else 1345
         for size in range(min(FACE[1] + (30 if hearts or bot else 0), int(P.soft)), FACE[0] - 41, -10):
-            for q in (chin,) if bot or look == 'heart-pop' else range(chin, 1441, 15):
+            for q in (chin,) if bot else range(chin, 1441, 15):
                 if q - size * (1 + P.hair) < hi:
                     continue
                 for dx in (0,) if hearts else sorted(range(-130, 131, 10), key=lambda v: abs(v - 40)):
                     cx = W / 2 + (dx if P.x0 + P.x1 < P.im.width * 1.3 else -dx); e, cutoff = P.ends(size, cx, q, W)
-                    if look == 'heart-pop':  # inside the heart below its middle, in front of it above
-                        if e < hy + m.height or cutoff < 0:
-                            continue
-                        al = Image.new('L', (W, H), 0); al.paste(m.getchannel('A'), ((W - m.width) // 2, round(hy))); ImageDraw.Draw(al).rectangle((0, 0, W, cy - 70), fill=255)
-                        A = P.draw(W, H, size, cx, q, 60); A.putalpha(ImageChops.multiply(A.getchannel('A'), al)); im.alpha_composite(A); return im
                     if bot and e < solid - 100 or e < q + .55 * size or cutoff < (.2 if bot else .4):  # it would end in a hard edge
                         continue
                     A = P.draw(W, H, size, cx, q, 0 if look == 'outline' else 110); im.alpha_composite(_outlined(A) if look == 'outline' else A)
@@ -1374,15 +1403,16 @@ def cover(spec, out='cover.png'):
         if look in CUTS:
             try:
                 P = _Person(src(), boxes, keep)
-                for look in dict.fromkeys((look, 'heart-pop') if where == 'top' else (look,)):  # a heart hides the edges of a tight picture
+                for look in dict.fromkeys((look, 'heart-pop')):  # a heart hides the edges of a tight picture
                     try:
                         L.post = solo(P); return
                     except CannotCut as e:
                         why = e
             except CannotCut as e:
                 why = e
-            notes.append(f'{why} The cover uses the real photo in a frame instead.'); look = 'frame'; back = _flat(bg, W, H)
-        if look == 'photo':
+            notes.append(f'{why} The cover uses the real photo instead.'); look = 'photo'; back = _flat(bg, W, H)
+        def full():
+            nonlocal tc, ac, hc
             f0 = solid - COVER_SOFT + 170; im = _fill(src(), boxes, W, H, keep, (GRID[0] + 10, f0 + 150) if where == 'bottom' else (last + 150, GRID[1] - 20), least=.5 if where == 'bottom' and text else 0)
             if im is None and where == 'bottom' and text:  # behind solid ink nothing shows, so a shorter crop will do
                 q = _fill(src(), boxes, W, solid + 170, keep, (GRID[0] + 10, f0 + 150), least=.5); im = _flat('ink', W, H) if q else None
@@ -1399,15 +1429,30 @@ def cover(spec, out='cover.png'):
                         if 1.05 / (np.percentile(z, 92) + .05) >= 3.5:
                             break
                     im = q
-                L.post = im; return
-            notes.append('Filling the cover would crop a face, cover it or bring it too close, so the photo sits in a frame.'); look = 'frame'
-        L.post = back.copy()
-        if look == 'heart':
+                L.post = im
+            return bool(im)
+
+        def hearted():
             hy, hz = (last + 90, GRID[1] - 40) if where == 'top' else (GRID[0] + 40, bot); hw = round(min(HEART_W, (hz - hy) * 47.67 / 45.346)); m = heart(hw, 'white'); bx, by, bw, bh = ep.HEART_BOX
             im = _fill(src(), boxes, m.width, m.height, keep, None, [((x - bx) / bw * m.width, (y - by) / bh * m.height) for x, y in ep.HEART_PTS])
             if im:
-                im.putalpha(m.getchannel('A')); L.post.alpha_composite(im, ((W - m.width) // 2, round(hy + (hz - hy - m.height) / 2))); return
-            notes.append('No crop keeps the face whole inside the heart, so the photo sits in a frame.')
+                im.putalpha(m.getchannel('A')); L.post = back.copy(); L.post.alpha_composite(im, ((W - m.width) // 2, round(hy + (hz - hy - m.height) / 2)))
+            return bool(im)
+
+        if look != 'frame':  # the other looks come first. A frame is the last resort
+            first, other = (full, hearted) if look == 'photo' else (hearted, full)
+            if first():
+                return
+            if other():
+                notes.append('Filling the cover would crop a face, cover it or bring it too close, so the photo sits in a heart.' if look == 'photo' else 'No crop keeps the face whole inside the heart, so the photo fills the cover.'); return
+            if len(boxes) == 1 and not (look == 'photo' and notes and 'real photo instead' in notes[-1]):
+                was, look = look, 'heart-pop'
+                try:
+                    L.post = solo(_Person(src(), boxes, keep)); notes.append('The photo is too tight for that look, so the person stands out of a heart.'); return
+                except CannotCut:
+                    look = was
+            notes.append('LAST RESORT: the photo only works in a rounded frame, which Theo wants to avoid. Try another still or photo with more room around the person first.')
+        L.post = back.copy()
         fy, fz = (round(last + 90), GRID[1] - 72) if where == 'top' else (GRID[0] + 56, bot); h = fz - fy
         for big, fw in [(g, v) for g in (450, FACE_MAX) for v in (C - 144, 850, 760, 680)]:  # a tall, close photo gets a narrower frame
             im = _fill(src(), boxes, fw, h, keep, big=big)

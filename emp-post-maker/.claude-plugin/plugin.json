@@ -2,7 +2,7 @@
   "name": "emp-post-maker",
   "displayName": "EMP Post Maker",
   "icon": "./.claude-plugin/icon.png",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "description": "On-brand posts and looping videos for Elite Medical Professionals.",
   "author": { "name": "Elite Medical Professionals", "url": "https://elitemedicalprofessionals.com" }
 }

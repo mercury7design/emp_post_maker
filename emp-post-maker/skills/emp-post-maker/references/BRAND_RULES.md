@@ -130,17 +130,18 @@ Pass one as `cover_look`. Without one, the script picks a look that suits the wo
 | `heart-pop` | The person popping out of a big heart. Loved |
 | `heart` | A real photo inside the heart. Loved |
 | `photo` | A real photo filling the cover, with ink fading in behind the words |
-| `frame` | A real photo in a rounded frame |
 | `three` | Three different good pictures of the same person, cut out together on one color. A favorite |
 | `three-strips` | The same three, each on a strip of brand color. A favorite |
 | `heart-words` | No picture: the words inside a big heart |
 | `words` | No picture: just the words on a plain color |
+| `frame` | **Last resort only.** A real photo in a rounded rectangle. Theo doesn't like it |
 
 - The three looks need `cover_stills=[{'at': 3.5, 'faces': [[l,t,r,b]]}, {...}, {...}]`, or `'photo'` in place of `'at'`.
 - **Fades are gradual.** On a full photo the ink spreads over about 600px and starts under the chin. A cutout melts into its own background color over about 380px. The color never covers a face.
 - **A heart never touches the sides of the cover, and words inside a heart never touch its edge.**
 - **No patterns behind anything.** No medical icon patterns, tiles or textures. Theo never approved them.
-- The script cuts people out by itself, hair included, when it has one face box. If the picture is too tight, or can't be cut cleanly, it uses a frame and says so. If it says to install `onnxruntime`, do that and build the cover again.
+- The script cuts people out by itself, hair included, when it has one face box. If the picture is too tight, it tries the person popping out of a heart, the full photo, then the photo inside a heart, and says what it did.
+- **A rounded rectangle frame is the last resort, on covers and everywhere else.** Never pick it while a cutout, a heart or a full photo works. If the script says LAST RESORT, look for another still or photo with more room around the person before you use it. If it says to install `onnxruntime`, do that and build the cover again.
 - With no photo, use a silhouette, the heart, the heartbeat line, the 8 hearts, `heart-words` or `words`. **One or two silhouettes per post, counting the cover she uses.** Don't use the same silhouette or background as either of the last two posts.
 - **No logo on a cover, unless the logo is the only thing on it** (`logo_only=True`). Hearts around it are fine (`cover_hearts=True`). Use a logo cover about once every 9 posts.
 
@@ -201,7 +202,7 @@ The 1080 × 1350 layouts are slides 2 and up. The cover always comes first (7a).
 | `square_split` | 1080 × 1080 | Photo strip on the left, coral divider, text on ink |
 | `faq_card` | 1080 × 1350 | Question on a cream card on sand: coral rule, short answer (`sub`), detail (`body`) |
 | `story_founder` | 1080 × 1920 | Story: photo over cream, coral heartbeat, navy headline with a coral accent, all-coral logo |
-| `framed_photo` | 1080 × 1350 | Photo in a rounded frame on navy, headline with a coral accent |
+| `framed_photo` | 1080 × 1350 | **Last resort (7a).** Photo in a rounded frame on navy, headline with a coral accent |
 | `review_story` | 1080 × 1920 | Story review on navy: logo heart, quote, heartbeat line, button |
 | `fb_link` | 1200 × 630 | Facebook link image (no button) |
 | `gbp` | 1200 × 900 | Google Business Profile post |
