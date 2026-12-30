@@ -1,0 +1,12 @@
+{
+  "name": "elite-medical-professionals",
+  "description": "Tools for Elite Medical Professionals.",
+  "owner": { "name": "Elite Medical Professionals" },
+  "plugins": [
+    {
+      "name": "emp-post-maker",
+      "source": "./emp-post-maker",
+      "description": "On-brand posts and looping videos for Elite Medical Professionals."
+    }
+  ]
+}
